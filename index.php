@@ -2,6 +2,8 @@
 require_once 'includes/auth_check.php';
 $page_title = 'Dashboard';
 
+// azka ramadhan 2502136
+
 function badgeStatus(string $status): string
 {
     return match ($status) {
