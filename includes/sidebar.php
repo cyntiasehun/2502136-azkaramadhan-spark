@@ -7,7 +7,7 @@ function navClass(string $file, string $current): string
         : 'text-slate-300 hover:bg-slate-800 hover:text-white';
 }
 ?>
-<aside class="w-64 bg-slate-900 text-slate-200 flex-shrink-0 hidden md:flex flex-col">
+<aside class="w-64 bg-gray-800 text-slate-200 flex-shrink-0 hidden md:flex flex-col">
     <div class="px-6 py-5 border-b border-slate-800 flex items-center gap-3">
         <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white">
             S

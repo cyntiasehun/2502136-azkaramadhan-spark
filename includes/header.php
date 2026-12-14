@@ -18,7 +18,7 @@ $page_title = $page_title ?? 'Dashboard SPARK';
         <div class="flex-1 flex flex-col min-w-0">
             <!-- Top Navbar -->
             <header
-                class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between sticky top-0 z-20">
+                class="bg-white border-b border-slate-200 px-10 py-3.5 flex items-center justify-between sticky top-0 z-20">
                 <div>
                     <h2 class="text-lg font-bold text-slate-800"><?= htmlspecialchars($page_title) ?></h2>
                     <p class="text-xs text-slate-500">Sistem Informasi Sarana, Inventaris, &amp; Pengaduan Program Studi
@@ -72,7 +72,8 @@ $page_title = $page_title ?? 'Dashboard SPARK';
                     <div class="flex items-center gap-3 pl-3 border-l border-slate-200">
                         <div class="text-right hidden sm:block">
                             <p class="text-sm font-semibold text-slate-800 leading-none">
-                                <?= htmlspecialchars($_SESSION['nama_lengkap']) ?></p>
+                                <?= htmlspecialchars($_SESSION['nama_lengkap']) ?>
+                            </p>
                             <span
                                 class="inline-block mt-1 text-[11px] font-medium px-2 py-0.5 rounded-full <?= isAdmin() ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700' ?>">
                                 <?= htmlspecialchars($_SESSION['nama_role']) ?>
