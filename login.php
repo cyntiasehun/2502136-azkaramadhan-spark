@@ -8,13 +8,13 @@ if (isset($_SESSION['id_pengguna'])) {
 }
 
 $error = '';
-$info  = isset($_GET['pesan']) && $_GET['pesan'] === 'logout' ? 'Anda berhasil keluar dari sistem.' : '';
+$info = isset($_GET['pesan']) && $_GET['pesan'] === 'logout' ? 'Anda berhasil keluar dari sistem.' : '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username_input = trim($_POST['username'] ?? '');
     $password_input = $_POST['password'] ?? '';
-    $ip_address     = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-    $user_agent     = substr($_SERVER['HTTP_USER_AGENT'] ?? 'Unknown', 0, 250);
+    $ip_address = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+    $user_agent = substr($_SERVER['HTTP_USER_AGENT'] ?? 'Unknown', 0, 250);
 
     // Cari pengguna beserta role utamanya
     $stmt = $pdo->prepare("
@@ -46,13 +46,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmtUpd->execute([$user['id_pengguna']]);
 
                 // 3. Simpan sesi RBAC
-                $_SESSION['id_pengguna']  = $user['id_pengguna'];
-                $_SESSION['id_log']       = $id_log;
-                $_SESSION['nim_nip']      = $user['nim_nip'];
+                $_SESSION['id_pengguna'] = $user['id_pengguna'];
+                $_SESSION['id_log'] = $id_log;
+                $_SESSION['nim_nip'] = $user['nim_nip'];
                 $_SESSION['nama_lengkap'] = $user['nama_lengkap'];
-                $_SESSION['username']     = $user['username'];
-                $_SESSION['nama_role']    = $user['nama_role'];
-                $_SESSION['level_akses']  = $user['level_akses'];
+                $_SESSION['username'] = $user['username'];
+                $_SESSION['nama_role'] = $user['nama_role'];
+                $_SESSION['level_akses'] = $user['level_akses'];
 
                 header("Location: index.php");
                 exit;
@@ -73,12 +73,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 ?>
 <!DOCTYPE html>
 <html lang="id">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login — SPARK</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
+
 <body class="min-h-screen bg-slate-100 flex items-center justify-center p-4">
     <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
         <div class="bg-slate-900 px-8 py-6 text-white">
@@ -110,24 +112,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div>
                     <label class="block text-sm font-medium text-slate-700 mb-1.5">Username atau Email Kampus</label>
                     <input type="text" name="username" required placeholder="Contoh: admin_prodi atau mhs_andi"
-                           class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
                 </div>
 
                 <div>
                     <label class="block text-sm font-medium text-slate-700 mb-1.5">Kata Sandi</label>
                     <input type="password" name="password" required placeholder="Masukkan kata sandi"
-                           class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
                 </div>
 
                 <button type="submit"
-                        class="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-sm transition shadow-sm">
+                    class="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-sm transition shadow-sm">
                     Masuk ke Portal
                 </button>
             </form>
 
+            <div class="mt-5 pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
+                Mahasiswa atau Dosen belum punya akun?
+                <a href="register.php" class="text-indigo-600 font-semibold hover:underline">Daftar Akun Baru</a>
+            </div>
+
             <!-- Panduan cepat akun demo -->
             <div class="mt-6 pt-5 border-t border-slate-200 text-xs text-slate-500 space-y-1.5">
-                <p class="font-semibold text-slate-700">Akun Demo (Password: <code class="bg-slate-100 px-1.5 py-0.5 rounded text-indigo-600">password</code>)</p>
+                <p class="font-semibold text-slate-700">Akun Demo (Password: <code
+                        class="bg-slate-100 px-1.5 py-0.5 rounded text-indigo-600">password</code>)</p>
                 <div class="grid grid-cols-2 gap-2 pt-1">
                     <div class="p-2 rounded bg-slate-50 border border-slate-200">
                         <span class="font-semibold text-slate-700 block">Admin Prodi / Lab</span>
@@ -142,4 +150,5 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
     </div>
 </body>
+
 </html>
