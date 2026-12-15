@@ -1,1004 +1,693 @@
 <?php
 require_once 'includes/auth_check.php';
+date_default_timezone_set('Asia/Jakarta');
+$pdo->exec("SET time_zone = '+07:00'");
 
-$admin_mode = isAdmin();
-$page_title = $admin_mode ? 'Kelola Peminjaman' : 'Peminjaman Saya';
+$page_title = isAdmin() ? 'Kelola Peminjaman & Approval' : 'Peminjaman Sarana & Barang';
 
 $pesan_sukses = '';
 $pesan_error = '';
 
 // =========================================================================
-// 1. CEK KELAYAKAN PEMINJAM VIA STORED PROCEDURE (UNTUK SISI USER)
+// AKSI POST: USER MENGAJUKAN PEMINJAMAN BARU
 // =========================================================================
-$kelayakan = ['layak' => 1, 'pesan' => 'Memenuhi syarat peminjaman.'];
-if (!$admin_mode) {
-    $stmtKelayakan = $pdo->prepare("CALL sp_cek_kelayakan_peminjam(?)");
-    $stmtKelayakan->execute([$id_user_login]);
-    $rowKelayakan = $stmtKelayakan->fetch();
-    $stmtKelayakan->closeCursor();
-    if ($rowKelayakan) {
-        $kelayakan = $rowKelayakan;
-    }
-}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['aksi'] ?? '') === 'ajukan_pinjam' && !isAdmin()) {
+    // 1. Cek kelayakan akun & sanksi via Stored Procedure
+    $stmtCek = $pdo->prepare("CALL sp_cek_kelayakan_peminjam(?)");
+    $stmtCek->execute([$id_user_login]);
+    $hasilCek = $stmtCek->fetch();
+    $stmtCek->closeCursor();
 
-// =========================================================================
-// 2. PROSES AKSI FORM (POST)
-// =========================================================================
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $aksi = $_POST['aksi'] ?? '';
+    if ((int) $hasilCek['layak'] === 0) {
+        $pesan_error = $hasilCek['pesan'];
+    } else {
+        $id_jenis_kegiatan = (int) ($_POST['id_jenis_kegiatan'] ?? 0);
+        $judul_kegiatan = trim($_POST['judul_kegiatan'] ?? '');
+        $waktu_mulai = $_POST['waktu_mulai'] ?? '';
+        $waktu_selesai = $_POST['waktu_selesai'] ?? '';
+        $id_ruangan = (int) ($_POST['id_ruangan'] ?? 0);
+        $catatan_ruang = trim($_POST['catatan_penggunaan'] ?? '');
+        $unit_terpilih = $_POST['unit_barang'] ?? [];
+        $jenis_dokumen = $_POST['jenis_dokumen'] ?? 'Surat Izin Kegiatan';
 
-    try {
-        // -----------------------------------------------------------------
-        // A. USER: AJUKAN PEMINJAMAN BARU (MULTI-TABEL TRANSACTIONAL)
-        // -----------------------------------------------------------------
-        if ($aksi === 'ajukan_peminjaman' && !$admin_mode) {
-            if ((int) $kelayakan['layak'] !== 1) {
-                throw new Exception($kelayakan['pesan']);
-            }
+        if ($judul_kegiatan === '' || $waktu_mulai === '' || $waktu_selesai === '') {
+            $pesan_error = "Judul kegiatan dan jadwal waktu mulai/selesai wajib diisi.";
+        } elseif (strtotime($waktu_selesai) <= strtotime($waktu_mulai)) {
+            $pesan_error = "Waktu selesai harus lebih akhir daripada waktu mulai.";
+        } elseif ($id_ruangan === 0 && empty($unit_terpilih)) {
+            $pesan_error = "Pilih minimal satu ruangan atau satu unit barang untuk dipinjam.";
+        } else {
+            // 2. Cek bentrok jadwal jika memilih ruangan (Kelas Tetap Prodi + Booking Lain)
+            $bentrok = false;
+            $info_bentrok = '';
 
-            $id_jenis_kegiatan = (int) ($_POST['id_jenis_kegiatan'] ?? 0);
-            $judul_kegiatan = trim($_POST['judul_kegiatan'] ?? '');
-            $waktu_mulai_raw = trim($_POST['waktu_mulai'] ?? '');
-            $waktu_selesai_raw = trim($_POST['waktu_selesai'] ?? '');
-            $id_ruangan = (int) ($_POST['id_ruangan'] ?? 0);
-            $catatan_ruangan = trim($_POST['catatan_penggunaan'] ?? '');
-            $unit_barang_pilih = $_POST['id_unit_barang'] ?? [];
-            $jenis_dokumen = $_POST['jenis_dokumen'] ?? 'Surat Izin Kegiatan';
-
-            if ($id_jenis_kegiatan <= 0 || $judul_kegiatan === '' || $waktu_mulai_raw === '' || $waktu_selesai_raw === '') {
-                throw new Exception('Harap lengkapi jenis kegiatan, judul kegiatan, serta waktu mulai dan selesai.');
-            }
-
-            $waktu_mulai = date('Y-m-d H:i:s', strtotime($waktu_mulai_raw));
-            $waktu_selesai = date('Y-m-d H:i:s', strtotime($waktu_selesai_raw));
-
-            if (strtotime($waktu_selesai) <= strtotime($waktu_mulai)) {
-                throw new Exception('Waktu selesai peminjaman harus lebih akhir daripada waktu mulai.');
-            }
-
-            if ($id_ruangan <= 0 && empty($unit_barang_pilih)) {
-                throw new Exception('Pilih minimal satu ruangan atau satu unit barang inventaris untuk dipinjam.');
-            }
-
-            // Cek aturan wajib_surat_izin pada jenis_kegiatan
-            $stmtJk = $pdo->prepare("SELECT nama_kegiatan, wajib_surat_izin FROM jenis_kegiatan WHERE id_jenis_kegiatan = ?");
-            $stmtJk->execute([$id_jenis_kegiatan]);
-            $jkInfo = $stmtJk->fetch();
-            if (!$jkInfo) {
-                throw new Exception('Jenis kegiatan tidak valid.');
-            }
-
-            $ada_file_upload = isset($_FILES['file_dokumen']) && $_FILES['file_dokumen']['error'] === UPLOAD_ERR_OK;
-            if ((int) $jkInfo['wajib_surat_izin'] === 1 && !$ada_file_upload) {
-                throw new Exception("Jenis kegiatan \"{$jkInfo['nama_kegiatan']}\" mewajibkan unggahan dokumen pendukung (surat izin/proposal).");
-            }
-
-            // Cek bentrok jadwal ruangan (termasuk yang masih Menunggu Verifikasi)
             if ($id_ruangan > 0) {
-                $stmtCekRuang = $pdo->prepare("
-                    SELECT COUNT(*)
-                    FROM detail_pinjam_ruangan dpr
-                    JOIN peminjaman p ON dpr.id_peminjaman = p.id_peminjaman
-                    WHERE dpr.id_ruangan = ?
-                      AND p.status_peminjaman IN ('Menunggu Verifikasi', 'Disetujui', 'Sedang Berlangsung')
-                      AND (p.waktu_mulai < ? AND p.waktu_selesai > ?)
-                ");
-                $stmtCekRuang->execute([$id_ruangan, $waktu_selesai, $waktu_mulai]);
-                if ((int) $stmtCekRuang->fetchColumn() > 0) {
-                    throw new Exception('Ruangan yang dipilih sudah terbooking atau sedang menunggu verifikasi pada rentang jam tersebut.');
-                }
-            }
+                // 2a. Cek terhadap Jadwal Kelas Tetap Prodi per hari
+                $nama_hari_map = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+                $tgl_awal = strtotime(date('Y-m-d', strtotime($waktu_mulai)));
+                $tgl_akhir = strtotime(date('Y-m-d', strtotime($waktu_selesai)));
 
-            // Proses upload file jika ada
-            $uploaded_path = null;
-            if ($ada_file_upload) {
-                $allowed_ext = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'];
-                $orig_name = $_FILES['file_dokumen']['name'];
-                $ext = strtolower(pathinfo($orig_name, PATHINFO_EXTENSION));
-                if (!in_array($ext, $allowed_ext, true)) {
-                    throw new Exception('Format dokumen tidak didukung. Gunakan PDF, JPG, PNG, atau DOC/DOCX.');
-                }
-                if ($_FILES['file_dokumen']['size'] > 5 * 1024 * 1024) {
-                    throw new Exception('Ukuran file dokumen maksimal 5 MB.');
-                }
-
-                $upload_dir = __DIR__ . '/uploads/dokumen';
-                if (!is_dir($upload_dir)) {
-                    mkdir($upload_dir, 0775, true);
-                }
-
-                $nama_file_baru = 'DOK_' . date('Ymd_His') . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
-                $target_file = $upload_dir . '/' . $nama_file_baru;
-                if (!move_uploaded_file($_FILES['file_dokumen']['tmp_name'], $target_file)) {
-                    throw new Exception('Gagal menyimpan file dokumen ke server.');
-                }
-                $uploaded_path = 'uploads/dokumen/' . $nama_file_baru;
-            }
-
-            $pdo->beginTransaction();
-
-            // 1. Insert header peminjaman
-            $kode_booking = 'BKG-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -4));
-            $stmtInsPjm = $pdo->prepare("
-                INSERT INTO peminjaman (kode_booking, id_peminjam, id_jenis_kegiatan, judul_kegiatan, waktu_mulai, waktu_selesai, status_peminjaman)
-                VALUES (?, ?, ?, ?, ?, ?, 'Menunggu Verifikasi')
-            ");
-            $stmtInsPjm->execute([
-                $kode_booking,
-                $id_user_login,
-                $id_jenis_kegiatan,
-                $judul_kegiatan,
-                $waktu_mulai,
-                $waktu_selesai
-            ]);
-            $id_peminjaman_baru = (int) $pdo->lastInsertId();
-
-            // 2. Insert detail_pinjam_ruangan jika memilih ruangan
-            if ($id_ruangan > 0) {
-                $stmtInsRuang = $pdo->prepare("
-                    INSERT INTO detail_pinjam_ruangan (id_peminjaman, id_ruangan, catatan_penggunaan)
-                    VALUES (?, ?, ?)
-                ");
-                $stmtInsRuang->execute([
-                    $id_peminjaman_baru,
-                    $id_ruangan,
-                    $catatan_ruangan !== '' ? $catatan_ruangan : null
-                ]);
-            }
-
-            // 3. Insert detail_pinjam_barang jika memilih unit barang
-            if (!empty($unit_barang_pilih) && is_array($unit_barang_pilih)) {
-                $is_mhs = (($_SESSION['nama_role'] ?? '') === 'Mahasiswa');
-                $stmtCekUnit = $pdo->prepare("
-                    SELECT ub.id_unit_barang, ub.kondisi_fisik, ub.status_ketersediaan, b.nama_barang, b.boleh_dipinjam_mahasiswa
-                    FROM unit_barang ub
-                    JOIN barang b ON ub.id_barang = b.id_barang
-                    WHERE ub.id_unit_barang = ?
-                ");
-                $stmtInsBrg = $pdo->prepare("
-                    INSERT INTO detail_pinjam_barang (id_peminjaman, id_unit_barang, kondisi_saat_ambil)
-                    VALUES (?, ?, ?)
+                $stmtKelas = $pdo->prepare("
+                    SELECT nama_matkul, kelas, hari, jam_mulai, jam_selesai
+                    FROM jadwal_kuliah_tetap
+                    WHERE id_ruangan = ?
+                      AND status_jadwal = 'Aktif'
+                      AND hari = ?
+                      AND (jam_mulai < ? AND jam_selesai > ?)
+                    LIMIT 1
                 ");
 
-                foreach ($unit_barang_pilih as $id_ub) {
-                    $id_ub = (int) $id_ub;
-                    $stmtCekUnit->execute([$id_ub]);
-                    $uInfo = $stmtCekUnit->fetch();
-                    if (!$uInfo || $uInfo['status_ketersediaan'] !== 'Tersedia' || $uInfo['kondisi_fisik'] !== 'Baik') {
-                        throw new Exception('Salah satu unit barang yang dipilih sudah tidak tersedia.');
+                for ($tgl = $tgl_awal; $tgl <= $tgl_akhir; $tgl = strtotime('+1 day', $tgl)) {
+                    $hari_cek = $nama_hari_map[(int) date('w', $tgl)];
+                    $jam_awal_cek = ($tgl === $tgl_awal) ? date('H:i:s', strtotime($waktu_mulai)) : '00:00:00';
+                    $jam_akhir_cek = ($tgl === $tgl_akhir) ? date('H:i:s', strtotime($waktu_selesai)) : '23:59:59';
+
+                    $stmtKelas->execute([$id_ruangan, $hari_cek, $jam_akhir_cek, $jam_awal_cek]);
+                    $kelas_tabrakan = $stmtKelas->fetch();
+
+                    if ($kelas_tabrakan) {
+                        $bentrok = true;
+                        $jm = substr($kelas_tabrakan['jam_mulai'], 0, 5);
+                        $js = substr($kelas_tabrakan['jam_selesai'], 0, 5);
+                        $info_bentrok = "Ruangan tidak tersedia karena dipakai jadwal kelas tetap prodi: {$kelas_tabrakan['nama_matkul']} ({$kelas_tabrakan['kelas']}) setiap hari {$kelas_tabrakan['hari']} pukul {$jm}–{$js}.";
+                        break;
                     }
-                    if ($is_mhs && (int) $uInfo['boleh_dipinjam_mahasiswa'] !== 1) {
-                        throw new Exception("Barang \"{$uInfo['nama_barang']}\" hanya dapat dipinjam oleh Dosen/Staf.");
+                }
+
+                // 2b. Cek terhadap peminjaman insidental lain jika lolos cek kelas tetap
+                if (!$bentrok) {
+                    $stmtBentrok = $pdo->prepare("
+                        SELECT COUNT(*) FROM detail_pinjam_ruangan dpr
+                        JOIN peminjaman p ON dpr.id_peminjaman = p.id_peminjaman
+                        WHERE dpr.id_ruangan = ?
+                          AND p.status_peminjaman IN ('Menunggu Verifikasi', 'Disetujui', 'Sedang Berlangsung')
+                          AND (? < p.waktu_selesai AND ? > p.waktu_mulai)
+                    ");
+                    $stmtBentrok->execute([$id_ruangan, $waktu_mulai, $waktu_selesai]);
+                    if ((int) $stmtBentrok->fetchColumn() > 0) {
+                        $bentrok = true;
+                        $info_bentrok = "Jadwal bentrok! Ruangan yang dipilih sudah dibooking atau sedang menunggu verifikasi pada rentang waktu tersebut.";
                     }
-                    $stmtInsBrg->execute([$id_peminjaman_baru, $id_ub, $uInfo['kondisi_fisik']]);
                 }
             }
 
-            // 4. Insert dokumen_pendukung jika ada berkas diunggah
-            if ($uploaded_path !== null) {
-                $stmtInsDok = $pdo->prepare("
-                    INSERT INTO dokumen_pendukung (id_peminjaman, jenis_dokumen, file_path, status_verifikasi)
-                    VALUES (?, ?, ?, 'Pending')
-                ");
-                $stmtInsDok->execute([$id_peminjaman_baru, $jenis_dokumen, $uploaded_path]);
-            }
-
-            $pdo->commit();
-            $pesan_sukses = "Pengajuan peminjaman berhasil dikirim dengan Kode Booking <strong>{$kode_booking}</strong> dan menunggu verifikasi petugas.";
-        }
-
-        // -----------------------------------------------------------------
-        // B. USER: BATALKAN PENGAJUAN SENDIRI
-        // -----------------------------------------------------------------
-        elseif ($aksi === 'batalkan_peminjaman' && !$admin_mode) {
-            $id_peminjaman = (int) ($_POST['id_peminjaman'] ?? 0);
-            $stmtCekMilik = $pdo->prepare("SELECT kode_booking, status_peminjaman FROM peminjaman WHERE id_peminjaman = ? AND id_peminjam = ?");
-            $stmtCekMilik->execute([$id_peminjaman, $id_user_login]);
-            $pjm = $stmtCekMilik->fetch();
-
-            if (!$pjm) {
-                throw new Exception('Transaksi peminjaman tidak ditemukan.');
-            }
-            if (!in_array($pjm['status_peminjaman'], ['Menunggu Verifikasi', 'Disetujui'], true)) {
-                throw new Exception('Pengajuan yang sudah berlangsung atau selesai tidak dapat dibatalkan.');
-            }
-
-            $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Dibatalkan' WHERE id_peminjaman = ?")
-                ->execute([$id_peminjaman]);
-            $pesan_sukses = "Pengajuan <strong>{$pjm['kode_booking']}</strong> berhasil dibatalkan.";
-        }
-
-        // -----------------------------------------------------------------
-        // C. ADMIN: VERIFIKASI DOKUMEN PENDUKUNG
-        // -----------------------------------------------------------------
-        elseif ($aksi === 'verifikasi_dokumen' && $admin_mode) {
-            $id_dokumen = (int) ($_POST['id_dokumen'] ?? 0);
-            $status_verifikasi = $_POST['status_verifikasi'] ?? 'Valid';
-
-            $pdo->prepare("
-                UPDATE dokumen_pendukung
-                SET status_verifikasi = ?, diverifikasi_oleh = ?
-                WHERE id_dokumen = ?
-            ")->execute([$status_verifikasi, $id_user_login, $id_dokumen]);
-
-            $pesan_sukses = "Status dokumen pendukung diperbarui menjadi <strong>{$status_verifikasi}</strong>.";
-        }
-
-        // -----------------------------------------------------------------
-        // D. ADMIN: PERSETUJUAN BERJENJANG (TAHAP 1 & TAHAP 2 / FINAL)
-        // -----------------------------------------------------------------
-        elseif ($aksi === 'proses_approval' && $admin_mode) {
-            $pdo->beginTransaction();
-
-            $id_peminjaman = (int) ($_POST['id_peminjaman'] ?? 0);
-            $tahap_approval = (int) ($_POST['tahap_approval'] ?? 1);
-            $status_keputusan = $_POST['status_keputusan'] ?? 'Disetujui';
-            $catatan_approver = trim($_POST['catatan_approver'] ?? '');
-
-            $stmtApp = $pdo->prepare("
-                INSERT INTO persetujuan_peminjaman (id_peminjaman, id_approver, tahap_approval, status_keputusan, catatan_approver, waktu_keputusan)
-                VALUES (?, ?, ?, ?, ?, NOW())
-            ");
-            $stmtApp->execute([
-                $id_peminjaman,
-                $id_user_login,
-                $tahap_approval,
-                $status_keputusan,
-                $catatan_approver !== '' ? $catatan_approver : null
-            ]);
-
-            if ($status_keputusan === 'Ditolak') {
-                $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Ditolak' WHERE id_peminjaman = ?")
-                    ->execute([$id_peminjaman]);
-                $pesan_sukses = "Pengajuan peminjaman telah <strong>Ditolak</strong>.";
-            } elseif ($tahap_approval >= 2) {
-                // Tahap 2 (Final) -> Ubah status_peminjaman jadi Disetujui (memicu Trigger notifikasi otomatis)
-                $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Disetujui' WHERE id_peminjaman = ?")
-                    ->execute([$id_peminjaman]);
-                $pesan_sukses = "Persetujuan Final berhasil disimpan. Status peminjaman kini <strong>Disetujui</strong>.";
+            if ($bentrok) {
+                $pesan_error = $info_bentrok;
             } else {
-                $pesan_sukses = "Verifikasi <strong>Tahap 1 (Laboran)</strong> berhasil dicatat. Menunggu persetujuan final Kepala Lab/Admin Prodi.";
+                try {
+                    $pdo->beginTransaction();
+
+                    // Generate kode booking unik
+                    $nextId = (int) $pdo->query("SELECT IFNULL(MAX(id_peminjaman), 0) + 1 FROM peminjaman")->fetchColumn();
+                    $kode_booking = 'BKG-' . date('Y') . '-' . str_pad((string) $nextId, 3, '0', STR_PAD_LEFT);
+
+                    // Insert ke tabel utama peminjaman
+                    $stmtInsPjm = $pdo->prepare("
+                        INSERT INTO peminjaman (kode_booking, id_peminjam, id_jenis_kegiatan, judul_kegiatan, waktu_mulai, waktu_selesai, status_peminjaman)
+                        VALUES (?, ?, ?, ?, ?, ?, 'Menunggu Verifikasi')
+                    ");
+                    $stmtInsPjm->execute([$kode_booking, $id_user_login, $id_jenis_kegiatan, $judul_kegiatan, $waktu_mulai, $waktu_selesai]);
+                    $id_peminjaman_baru = $pdo->lastInsertId();
+
+                    // Insert detail ruangan jika dipilih
+                    if ($id_ruangan > 0) {
+                        $stmtInsR = $pdo->prepare("
+                            INSERT INTO detail_pinjam_ruangan (id_peminjaman, id_ruangan, catatan_penggunaan)
+                            VALUES (?, ?, ?)
+                        ");
+                        $stmtInsR->execute([$id_peminjaman_baru, $id_ruangan, $catatan_ruang]);
+                    }
+
+                    // Insert detail unit barang jika dipilih
+                    if (!empty($unit_terpilih)) {
+                        $stmtInsB = $pdo->prepare("
+                            INSERT INTO detail_pinjam_barang (id_peminjaman, id_unit_barang, kondisi_saat_ambil)
+                            VALUES (?, ?, 'Menunggu persetujuan')
+                        ");
+                        foreach ($unit_terpilih as $id_ub) {
+                            $stmtInsB->execute([$id_peminjaman_baru, (int) $id_ub]);
+                        }
+                    }
+
+                    // Upload dokumen pendukung jika ada file dilampirkan
+                    if (isset($_FILES['file_dokumen']) && $_FILES['file_dokumen']['error'] === UPLOAD_ERR_OK) {
+                        $uploadDir = __DIR__ . '/uploads/dokumen/';
+                        if (!is_dir($uploadDir)) {
+                            mkdir($uploadDir, 0777, true);
+                        }
+                        $ext = pathinfo($_FILES['file_dokumen']['name'], PATHINFO_EXTENSION);
+                        $namaFile = 'dok_' . strtolower($kode_booking) . '_' . time() . '.' . $ext;
+                        if (move_uploaded_file($_FILES['file_dokumen']['tmp_name'], $uploadDir . $namaFile)) {
+                            $stmtDok = $pdo->prepare("
+                                INSERT INTO dokumen_pendukung (id_peminjaman, jenis_dokumen, file_path, status_verifikasi)
+                                VALUES (?, ?, ?, 'Pending')
+                            ");
+                            $stmtDok->execute([$id_peminjaman_baru, $jenis_dokumen, 'uploads/dokumen/' . $namaFile]);
+                        }
+                    }
+
+                    // Kirim notifikasi ke Admin Prodi (id_pengguna = 1)
+                    $stmtNotif = $pdo->prepare("
+                        INSERT INTO notifikasi (id_pengguna, judul, pesan, kategori_notif, is_read)
+                        VALUES (1, 'Pengajuan Peminjaman Baru', ?, 'Peminjaman', 0)
+                    ");
+                    $stmtNotif->execute(["Pengajuan {$kode_booking} ({$judul_kegiatan}) menunggu verifikasi."]);
+
+                    $pdo->commit();
+                    $pesan_sukses = "Pengajuan peminjaman berhasil dikirim dengan kode booking <strong>{$kode_booking}</strong>.";
+                } catch (Exception $e) {
+                    $pdo->rollBack();
+                    $pesan_error = "Gagal menyimpan pengajuan: " . $e->getMessage();
+                }
             }
-
-            $pdo->commit();
         }
-
-        // -----------------------------------------------------------------
-        // E. ADMIN: SERAH TERIMA PENGAMBILAN ASET (CHECK-OUT)
-        // -----------------------------------------------------------------
-        elseif ($aksi === 'serah_terima_ambil' && $admin_mode) {
-            $pdo->beginTransaction();
-
-            $id_peminjaman = (int) ($_POST['id_peminjaman'] ?? 0);
-            $catatan_ba = trim($_POST['catatan_berita_acara'] ?? 'Aset diserahkan dalam kondisi baik.');
-
-            $stmtCekSt = $pdo->prepare("SELECT id_serah_terima FROM serah_terima_aset WHERE id_peminjaman = ?");
-            $stmtCekSt->execute([$id_peminjaman]);
-            if ($stmtCekSt->fetch()) {
-                throw new Exception('Berita acara serah terima pengambilan untuk transaksi ini sudah tercatat.');
-            }
-
-            $pdo->prepare("
-                INSERT INTO serah_terima_aset (id_peminjaman, id_petugas_serah, waktu_ambil_aktual, catatan_berita_acara)
-                VALUES (?, ?, NOW(), ?)
-            ")->execute([$id_peminjaman, $id_user_login, $catatan_ba]);
-
-            // Trigger trg_after_update_status_peminjaman otomatis mengubah unit_barang menjadi 'Dipinjam'
-            $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Sedang Berlangsung' WHERE id_peminjaman = ?")
-                ->execute([$id_peminjaman]);
-
-            $pdo->commit();
-            $pesan_sukses = "Serah terima pengambilan aset dicatat. Status peminjaman kini <strong>Sedang Berlangsung</strong> dan unit barang otomatis berstatus <strong>Dipinjam</strong>.";
-        }
-
-        // -----------------------------------------------------------------
-        // F. ADMIN: SERAH TERIMA PENGEMBALIAN ASET (CHECK-IN)
-        // -----------------------------------------------------------------
-        elseif ($aksi === 'serah_terima_kembali' && $admin_mode) {
-            $pdo->beginTransaction();
-
-            $id_peminjaman = (int) ($_POST['id_peminjaman'] ?? 0);
-            $kondisi_kembali = trim($_POST['kondisi_saat_kembali'] ?? 'Baik');
-            $catatan_kembali = trim($_POST['catatan_kembali'] ?? 'Aset dikembalikan lengkap.');
-
-            $pdo->prepare("
-                UPDATE serah_terima_aset
-                SET id_petugas_terima = ?,
-                    waktu_kembali_aktual = NOW(),
-                    catatan_berita_acara = CONCAT(COALESCE(catatan_berita_acara, ''), ' | Kembali: ', ?)
-                WHERE id_peminjaman = ?
-            ")->execute([$id_user_login, $catatan_kembali, $id_peminjaman]);
-
-            $pdo->prepare("
-                UPDATE detail_pinjam_barang
-                SET kondisi_saat_kembali = ?
-                WHERE id_peminjaman = ?
-            ")->execute([$kondisi_kembali, $id_peminjaman]);
-
-            // Trigger trg_after_update_status_peminjaman otomatis mengembalikan unit_barang menjadi 'Tersedia'
-            $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Selesai' WHERE id_peminjaman = ?")
-                ->execute([$id_peminjaman]);
-
-            $pdo->commit();
-            $pesan_sukses = "Pengembalian aset selesai dicatat. Status transaksi kini <strong>Selesai</strong> dan unit barang otomatis kembali <strong>Tersedia</strong>.";
-        }
-    } catch (Exception $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        $pesan_error = $e->getMessage();
     }
 }
 
 // =========================================================================
-// 3. DATA REFERENSI UNTUK FORM PENGAJUAN USER
+// AKSI POST: USER MEMBATALKAN PENGAJUAN PENDING
 // =========================================================================
-$daftar_jenis_kegiatan = [];
-$daftar_ruangan_opsi = [];
-$daftar_barang_opsi = [];
-
-if (!$admin_mode) {
-    $daftar_jenis_kegiatan = $pdo->query("SELECT * FROM jenis_kegiatan ORDER BY id_jenis_kegiatan ASC")->fetchAll();
-
-    $daftar_ruangan_opsi = $pdo->query("
-        SELECT r.id_ruangan, r.kode_ruangan, r.nama_ruangan, r.kapasitas, g.nama_gedung
-        FROM ruangan r
-        JOIN gedung_lokasi g ON r.id_gedung = g.id_gedung
-        WHERE r.status_ruangan = 'Tersedia'
-        ORDER BY g.kode_gedung, r.kode_ruangan
-    ")->fetchAll();
-
-    $is_mahasiswa = (($_SESSION['nama_role'] ?? '') === 'Mahasiswa');
-    $sqlBrgOpsi = "
-        SELECT *
-        FROM v_katalog_aset_tersedia
-        " . ($is_mahasiswa ? "WHERE boleh_dipinjam_mahasiswa = 1" : "") . "
-        ORDER BY nama_barang ASC, kode_inventaris ASC
-    ";
-    $daftar_barang_opsi = $pdo->query($sqlBrgOpsi)->fetchAll();
-}
-
-// =========================================================================
-// 4. FILTER & QUERY DAFTAR PEMINJAMAN (DARI VIEW v_rekap_peminjaman_lengkap)
-// =========================================================================
-$filter_status = trim($_GET['status'] ?? '');
-$keyword = trim($_GET['q'] ?? '');
-
-$whereClauses = [];
-$params = [];
-
-if (!$admin_mode) {
-    $whereClauses[] = "p.id_peminjam = :id_user";
-    $params[':id_user'] = $id_user_login;
-}
-
-if ($filter_status !== '') {
-    $whereClauses[] = "p.status_peminjaman = :status";
-    $params[':status'] = $filter_status;
-}
-
-if ($keyword !== '') {
-    $whereClauses[] = "(v.kode_booking LIKE :kw1 OR v.judul_kegiatan LIKE :kw2 OR v.nama_peminjam LIKE :kw3 OR v.daftar_ruangan LIKE :kw4 OR v.daftar_barang LIKE :kw5)";
-    $like = "%$keyword%";
-    $params[':kw1'] = $like;
-    $params[':kw2'] = $like;
-    $params[':kw3'] = $like;
-    $params[':kw4'] = $like;
-    $params[':kw5'] = $like;
-}
-
-$whereSql = !empty($whereClauses) ? ('WHERE ' . implode(' AND ', $whereClauses)) : '';
-
-$sqlList = "
-    SELECT v.*, p.id_peminjam, p.created_at,
-           st.id_serah_terima, st.waktu_ambil_aktual, st.waktu_kembali_aktual, st.catatan_berita_acara
-    FROM v_rekap_peminjaman_lengkap v
-    JOIN peminjaman p ON v.id_peminjaman = p.id_peminjaman
-    LEFT JOIN serah_terima_aset st ON p.id_peminjaman = st.id_peminjaman
-    {$whereSql}
-    ORDER BY p.id_peminjaman DESC
-";
-$stmtList = $pdo->prepare($sqlList);
-$stmtList->execute($params);
-$daftar_peminjaman = $stmtList->fetchAll();
-
-// Ambil riwayat approval & dokumen pendukung untuk transaksi yang tampil
-$approval_map = [];
-$dokumen_map = [];
-if (!empty($daftar_peminjaman)) {
-    $ids = array_column($daftar_peminjaman, 'id_peminjaman');
-    $placeholders = implode(',', array_fill(0, count($ids), '?'));
-
-    $stmtAppList = $pdo->prepare("
-        SELECT pp.*, pg.nama_lengkap AS nama_approver
-        FROM persetujuan_peminjaman pp
-        JOIN pengguna pg ON pp.id_approver = pg.id_pengguna
-        WHERE pp.id_peminjaman IN ({$placeholders})
-        ORDER BY pp.tahap_approval ASC, pp.id_persetujuan ASC
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['aksi'] ?? '') === 'batal_user' && !isAdmin()) {
+    $id_pjm = (int) ($_POST['id_peminjaman'] ?? 0);
+    $stmtBatal = $pdo->prepare("
+        UPDATE peminjaman SET status_peminjaman = 'Dibatalkan'
+        WHERE id_peminjaman = ? AND id_peminjam = ? AND status_peminjaman = 'Menunggu Verifikasi'
     ");
-    $stmtAppList->execute($ids);
-    foreach ($stmtAppList->fetchAll() as $ap) {
-        $approval_map[$ap['id_peminjaman']][] = $ap;
-    }
+    $stmtBatal->execute([$id_pjm, $id_user_login]);
+    $pesan_sukses = "Pengajuan peminjaman berhasil dibatalkan.";
+}
 
-    $stmtDokList = $pdo->prepare("
-        SELECT *
-        FROM dokumen_pendukung
-        WHERE id_peminjaman IN ({$placeholders})
-        ORDER BY id_dokumen ASC
-    ");
-    $stmtDokList->execute($ids);
-    foreach ($stmtDokList->fetchAll() as $dk) {
-        $dokumen_map[$dk['id_peminjaman']][] = $dk;
+// =========================================================================
+// AKSI POST: ADMIN APPROVAL BERJENJANG & SERAH TERIMA
+// =========================================================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
+    $aksi = $_POST['aksi'] ?? '';
+    $id_pjm = (int) ($_POST['id_peminjaman'] ?? 0);
+    $catatan = trim($_POST['catatan_approver'] ?? '');
+
+    if ($aksi === 'approve_tahap1') {
+        $pdo->prepare("UPDATE dokumen_pendukung SET status_verifikasi = 'Valid', diverifikasi_oleh = ? WHERE id_peminjaman = ?")
+            ->execute([$id_user_login, $id_pjm]);
+        $pdo->prepare("
+            INSERT INTO persetujuan_peminjaman (id_peminjaman, id_approver, tahap_approval, status_keputusan, catatan_approver, waktu_keputusan)
+            VALUES (?, ?, 1, 'Disetujui', ?, NOW())
+        ")->execute([$id_pjm, $id_user_login, $catatan ?: 'Dokumen & kelayakan teknis terverifikasi']);
+        $pdo->prepare("
+            INSERT INTO notifikasi (id_pengguna, judul, pesan, kategori_notif, is_read)
+            VALUES (2, 'Menunggu Approval Final', ?, 'Peminjaman', 0)
+        ")->execute(["Peminjaman ID #{$id_pjm} telah lolos verifikasi tahap 1 dan menunggu persetujuan akhir."]);
+        $pesan_sukses = "Verifikasi Tahap 1 (Teknis) dicatat. Diteruskan ke persetujuan akhir.";
+    } elseif ($aksi === 'approve_final') {
+        $tahap = ($_SESSION['nama_role'] === 'Kepala Lab') ? 2 : 1;
+        $pdo->prepare("UPDATE dokumen_pendukung SET status_verifikasi = 'Valid', diverifikasi_oleh = ? WHERE id_peminjaman = ? AND status_verifikasi = 'Pending'")
+            ->execute([$id_user_login, $id_pjm]);
+        $pdo->prepare("
+            INSERT INTO persetujuan_peminjaman (id_peminjaman, id_approver, tahap_approval, status_keputusan, catatan_approver, waktu_keputusan)
+            VALUES (?, ?, ?, 'Disetujui', ?, NOW())
+        ")->execute([$id_pjm, $id_user_login, $tahap, $catatan ?: 'Disetujui untuk pelaksanaan kegiatan']);
+        $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Disetujui' WHERE id_peminjaman = ?")
+            ->execute([$id_pjm]);
+        $pesan_sukses = "Pengajuan peminjaman resmi <strong>Disetujui</strong> (notifikasi otomatis terkirim ke peminjam).";
+    } elseif ($aksi === 'tolak_pinjam') {
+        $pdo->prepare("
+            INSERT INTO persetujuan_peminjaman (id_peminjaman, id_approver, tahap_approval, status_keputusan, catatan_approver, waktu_keputusan)
+            VALUES (?, ?, 1, 'Ditolak', ?, NOW())
+        ")->execute([$id_pjm, $id_user_login, $catatan ?: 'Pengajuan ditolak petugas']);
+        $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Ditolak' WHERE id_peminjaman = ?")
+            ->execute([$id_pjm]);
+        $pesan_sukses = "Pengajuan peminjaman telah <strong>Ditolak</strong>.";
+    } elseif ($aksi === 'serah_ambil') {
+        $pdo->prepare("
+            INSERT INTO serah_terima_aset (id_peminjaman, id_petugas_serah, waktu_ambil_aktual, catatan_berita_acara)
+            VALUES (?, ?, NOW(), 'Aset diserahkan dalam kondisi baik dan lengkap')
+            ON DUPLICATE KEY UPDATE id_petugas_serah = VALUES(id_petugas_serah), waktu_ambil_aktual = NOW()
+        ")->execute([$id_pjm, $id_user_login]);
+        $pdo->prepare("UPDATE detail_pinjam_barang SET kondisi_saat_ambil = 'Baik, lengkap' WHERE id_peminjaman = ?")
+            ->execute([$id_pjm]);
+        $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Sedang Berlangsung' WHERE id_peminjaman = ?")
+            ->execute([$id_pjm]);
+        $pesan_sukses = "Berita acara serah terima dicatat. Status peminjaman kini <strong>Sedang Berlangsung</strong>.";
+    } elseif ($aksi === 'serah_kembali') {
+        $pdo->prepare("
+            UPDATE serah_terima_aset
+            SET id_petugas_terima = ?, waktu_kembali_aktual = NOW(), catatan_berita_acara = CONCAT(IFNULL(catatan_berita_acara,''), ' | Dikembalikan lengkap')
+            WHERE id_peminjaman = ?
+        ")->execute([$id_user_login, $id_pjm]);
+        $pdo->prepare("UPDATE detail_pinjam_barang SET kondisi_saat_kembali = 'Baik, lengkap' WHERE id_peminjaman = ?")
+            ->execute([$id_pjm]);
+        $pdo->prepare("UPDATE peminjaman SET status_peminjaman = 'Selesai' WHERE id_peminjaman = ?")
+            ->execute([$id_pjm]);
+        $pesan_sukses = "Pengembalian aset selesai dicatat. Unit barang otomatis kembali berstatus <strong>Tersedia</strong>.";
     }
 }
 
-// Hitung ringkasan status untuk pil filter cepat
-$sqlCount = $admin_mode
-    ? "SELECT status_peminjaman, COUNT(*) AS total FROM peminjaman GROUP BY status_peminjaman"
-    : "SELECT status_peminjaman, COUNT(*) AS total FROM peminjaman WHERE id_peminjam = {$id_user_login} GROUP BY status_peminjaman";
-$status_counts = [];
-$total_semua = 0;
-foreach ($pdo->query($sqlCount)->fetchAll() as $sc) {
-    $status_counts[$sc['status_peminjaman']] = (int) $sc['total'];
-    $total_semua += (int) $sc['total'];
-}
-
-function badgeStatusPinjam(string $status): string
+// =========================================================================
+// DATA UNTUK TAMPILAN
+// =========================================================================
+function badgePinjam(string $s): string
 {
-    return match ($status) {
+    return match ($s) {
+        'Disetujui', 'Selesai' => 'bg-emerald-100 text-emerald-700 border-emerald-200',
+        'Sedang Berlangsung' => 'bg-sky-100 text-sky-700 border-sky-200',
         'Menunggu Verifikasi' => 'bg-amber-100 text-amber-800 border-amber-200',
-        'Disetujui' => 'bg-emerald-100 text-emerald-800 border-emerald-200',
-        'Sedang Berlangsung' => 'bg-red-100 text-[#8f0909] border-red-200',
-        'Selesai' => 'bg-slate-100 text-slate-700 border-slate-200',
-        'Ditolak', 'Dibatalkan' => 'bg-rose-100 text-rose-800 border-rose-200',
-        default => 'bg-slate-100 text-slate-700 border-slate-200',
+        default => 'bg-rose-100 text-rose-700 border-rose-200',
     };
+}
+
+if (!isAdmin()) {
+    $stmtCek = $pdo->prepare("CALL sp_cek_kelayakan_peminjam(?)");
+    $stmtCek->execute([$id_user_login]);
+    $kelayakan = $stmtCek->fetch();
+    $stmtCek->closeCursor();
+
+    $jenis_kegiatan_list = $pdo->query("SELECT * FROM jenis_kegiatan ORDER BY id_jenis_kegiatan")->fetchAll();
+    $ruangan_list = $pdo->query("SELECT r.*, g.nama_gedung FROM ruangan r JOIN gedung_lokasi g ON r.id_gedung = g.id_gedung WHERE r.status_ruangan = 'Tersedia' ORDER BY r.kode_ruangan")->fetchAll();
+
+    // Peta jadwal kelas tetap per ruangan untuk info real-time di form
+    $stmtKelasForm = $pdo->query("
+        SELECT id_ruangan, hari, jam_mulai, jam_selesai, nama_matkul, kelas
+        FROM jadwal_kuliah_tetap
+        WHERE status_jadwal = 'Aktif'
+        ORDER BY FIELD(hari, 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'), jam_mulai ASC
+    ");
+    $kelas_map_form = [];
+    foreach ($stmtKelasForm->fetchAll() as $kf) {
+        $kelas_map_form[(int) $kf['id_ruangan']][] = [
+            'hari' => $kf['hari'],
+            'jam' => substr($kf['jam_mulai'], 0, 5) . '–' . substr($kf['jam_selesai'], 0, 5),
+            'matkul' => $kf['nama_matkul'],
+            'kelas' => $kf['kelas'],
+        ];
+    }
+
+    if ($_SESSION['nama_role'] === 'Mahasiswa') {
+        $barang_list = $pdo->query("SELECT * FROM v_katalog_aset_tersedia WHERE boleh_dipinjam_mahasiswa = 1 ORDER BY nama_barang, kode_inventaris")->fetchAll();
+    } else {
+        $barang_list = $pdo->query("SELECT * FROM v_katalog_aset_tersedia ORDER BY nama_barang, kode_inventaris")->fetchAll();
+    }
+
+    $stmtRiwayat = $pdo->prepare("
+        SELECT v.* FROM v_rekap_peminjaman_lengkap v
+        JOIN peminjaman p ON v.id_peminjaman = p.id_peminjaman
+        WHERE p.id_peminjam = ?
+        ORDER BY p.created_at DESC
+    ");
+    $stmtRiwayat->execute([$id_user_login]);
+    $riwayat_user = $stmtRiwayat->fetchAll();
+} else {
+    $semua_peminjaman = $pdo->query("
+        SELECT v.*, p.id_peminjam,
+               (SELECT COUNT(*) FROM persetujuan_peminjaman pp WHERE pp.id_peminjaman = v.id_peminjaman AND pp.tahap_approval = 1 AND pp.status_keputusan = 'Disetujui') AS tahap1_ok,
+               (SELECT file_path FROM dokumen_pendukung dp WHERE dp.id_peminjaman = v.id_peminjaman LIMIT 1) AS file_dokumen
+        FROM v_rekap_peminjaman_lengkap v
+        JOIN peminjaman p ON v.id_peminjaman = p.id_peminjaman
+        ORDER BY FIELD(v.status_peminjaman, 'Menunggu Verifikasi', 'Disetujui', 'Sedang Berlangsung', 'Selesai', 'Ditolak', 'Dibatalkan'), p.created_at DESC
+    ")->fetchAll();
 }
 
 include 'includes/header.php';
 ?>
 
-<!-- NOTIFIKASI UMPAN BALIK -->
 <?php if ($pesan_sukses): ?>
-        <div class="mb-5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-3 shadow-xs">
-            <svg class="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-            <div><?= $pesan_sukses ?></div>
-        </div>
+    <div
+        class="mb-5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-3 shadow-xs">
+        <svg class="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2"
+            viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <div><?= $pesan_sukses ?></div>
+    </div>
 <?php endif; ?>
 
 <?php if ($pesan_error): ?>
-        <div class="mb-5 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-start gap-3 shadow-xs">
-            <svg class="w-5 h-5 text-[#DC0808] flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-            <div><?= htmlspecialchars($pesan_error) ?></div>
-        </div>
+    <div
+        class="mb-5 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-start gap-3 shadow-xs">
+        <svg class="w-5 h-5 text-[#DC0808] flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2"
+            viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <div><?= htmlspecialchars($pesan_error) ?></div>
+    </div>
 <?php endif; ?>
 
-<?php if (!$admin_mode): ?>
-        <!-- ===================================================================== -->
-        <!-- BANNER KELAYAKAN PEMINJAM (STORED PROCEDURE sp_cek_kelayakan_peminjam)-->
-        <!-- ===================================================================== -->
-        <?php $is_layak = ((int) $kelayakan['layak'] === 1); ?>
-        <div class="mb-6 rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs <?= $is_layak ? 'bg-gradient-to-r from-[#8f0909] via-[#a30c0c] to-[#DC0808] border-[#6e0606] text-white' : 'bg-rose-50 border-rose-300 text-rose-900' ?>">
-            <div class="flex items-start gap-3.5">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 <?= $is_layak ? 'bg-white/15 text-[#FBBF24] border border-white/20' : 'bg-rose-100 text-[#DC0808]' ?>">
-                    <?php if ($is_layak): ?>
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
-                            </svg>
-                    <?php else: ?>
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-                            </svg>
-                    <?php endif; ?>
-                </div>
-                <div>
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <h3 class="font-bold text-sm sm:text-base <?= $is_layak ? 'text-white' : 'text-rose-900' ?>">
-                            <?= $is_layak ? 'Status Akun: Layak Mengajukan Peminjaman' : 'Akses Pengajuan Peminjaman Ditangguhkan' ?>
-                        </h3>
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full <?= $is_layak ? 'bg-[#FBBF24] text-[#6e0606]' : 'bg-rose-200 text-rose-800' ?>">
-                            <?= $is_layak ? 'Aktif & Bebas Sanksi' : 'Terblokir Sanksi' ?>
-                        </span>
-                    </div>
-                    <p class="text-xs mt-1 <?= $is_layak ? 'text-white/85' : 'text-rose-700' ?>">
-                        <?= htmlspecialchars($kelayakan['pesan']) ?>
-                    </p>
-                </div>
+<?php if (!isAdmin()): ?>
+    <!-- =============================================================== -->
+    <!-- TAMPILAN USER: BANNER KELAYAKAN, FORM PENGAJUAN, & RIWAYAT      -->
+    <!-- =============================================================== -->
+    <?php if ((int) $kelayakan['layak'] === 0): ?>
+        <div class="mb-6 p-5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm shadow-xs">
+            <strong class="block text-rose-900 mb-0.5">Pengajuan Peminjaman Dinonaktifkan</strong>
+            <?= htmlspecialchars($kelayakan['pesan']) ?>
+        </div>
+    <?php else: ?>
+        <!-- Banner Status Kelayakan Aktif -->
+        <div
+            class="mb-6 rounded-2xl p-5 bg-gradient-to-r from-[#8f0909] via-[#a30c0c] to-[#DC0808] border border-[#6e0606] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div>
+                <span
+                    class="inline-block text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-black/25 text-[#FBBF24] border border-white/15 mb-1">
+                    Status Kelayakan Peminjam
+                </span>
+                <h3 class="font-extrabold text-sm sm:text-base text-white"><?= htmlspecialchars($kelayakan['pesan']) ?></h3>
+                <p class="text-xs text-white/80 mt-0.5">Peminjaman ruangan hanya diproses di luar jadwal kelas tetap prodi dan
+                    transaksi aktif lainnya.</p>
             </div>
-
-            <?php if ($is_layak): ?>
-                    <button type="button" onclick="toggleFormPinjam()"
-                            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#8f0909] hover:bg-[#FBBF24] hover:text-[#570303] text-xs font-extrabold shadow-md transition flex-shrink-0 cursor-pointer">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
-                        </svg>
-                        <span>Ajukan Peminjaman Baru</span>
-                    </button>
-            <?php endif; ?>
+            <span
+                class="px-3.5 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-300/40 text-emerald-200 text-xs font-bold self-start sm:self-center">
+                Akun Terverifikasi
+            </span>
         </div>
 
-        <!-- ===================================================================== -->
-        <!-- FORM PENGAJUAN PEMINJAMAN BARU (SISI USER)                            -->
-        <!-- ===================================================================== -->
-        <?php if ($is_layak): ?>
-            <div id="panelFormPinjam" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 mb-7">
-                <div class="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 mb-8">
+            <h3 class="font-extrabold text-slate-800 text-base mb-1">Form Pengajuan Peminjaman Sarana &amp; Barang</h3>
+            <p class="text-xs text-slate-500 mb-5">Anda dapat meminjam ruangan saja, unit barang saja, atau keduanya sekaligus
+                dalam satu pengajuan.</p>
+
+            <form method="POST" enctype="multipart/form-data" class="space-y-5 text-xs">
+                <input type="hidden" name="aksi" value="ajukan_pinjam">
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                        <h3 class="font-extrabold text-slate-800 text-base">Formulir Reservasi Ruangan &amp; Inventaris Barang</h3>
-                        <p class="text-xs text-slate-500 mt-0.5">Sistem otomatis memeriksa bentrok jadwal ruangan dan ketersediaan fisik unit ber-barcode.</p>
+                        <label class="block font-bold text-slate-700 mb-1.5">Jenis Kegiatan <span
+                                class="text-[#DC0808]">*</span></label>
+                        <select name="id_jenis_kegiatan" required
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                            <?php foreach ($jenis_kegiatan_list as $jk): ?>
+                                <option value="<?= $jk['id_jenis_kegiatan'] ?>">
+                                    <?= htmlspecialchars($jk['nama_kegiatan']) ?>
+                                    <?= $jk['wajib_surat_izin'] ? '(Wajib Surat Izin)' : '' ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
                     </div>
-                    <a href="katalog_aset.php" class="text-xs font-bold text-[#8f0909] hover:text-[#DC0808] hover:underline">
-                        Cek Katalog &amp; Jadwal &rarr;
-                    </a>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1.5">Judul / Nama Kegiatan <span
+                                class="text-[#DC0808]">*</span></label>
+                        <input type="text" name="judul_kegiatan" required placeholder="Contoh: Praktikum Pengganti Basis Data"
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                    </div>
                 </div>
 
-                <form method="POST" enctype="multipart/form-data" class="space-y-5 text-xs">
-                    <input type="hidden" name="aksi" value="ajukan_peminjaman">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1.5">Waktu Mulai <span
+                                class="text-[#DC0808]">*</span></label>
+                        <input type="datetime-local" name="waktu_mulai" required
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1.5">Waktu Selesai <span
+                                class="text-[#DC0808]">*</span></label>
+                        <input type="datetime-local" name="waktu_selesai" required
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                    </div>
+                </div>
 
-                    <!-- Baris 1: Jenis Kegiatan & Judul Kegiatan -->
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1.5">Jenis Kegiatan <span class="text-[#DC0808]">*</span></label>
-                            <select name="id_jenis_kegiatan" id="selectJenisKegiatan" required
-                                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#DC0808] focus:border-[#DC0808]">
-                                <?php foreach ($daftar_jenis_kegiatan as $jk): ?>
-                                        <option value="<?= $jk['id_jenis_kegiatan'] ?>" data-wajib="<?= (int) $jk['wajib_surat_izin'] ?>">
-                                            <?= htmlspecialchars($jk['nama_kegiatan']) ?>             <?= (int) $jk['wajib_surat_izin'] === 1 ? '(Wajib Surat Izin)' : '(Tanpa Surat Wajib)' ?>
-                                        </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1.5">Judul / Nama Kegiatan <span class="text-[#DC0808]">*</span></label>
-                            <input type="text" name="judul_kegiatan" required
-                                   placeholder="Contoh: Praktikum Basis Data Kelas B / Rapat Koordinasi Himpunan"
-                                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#DC0808] focus:border-[#DC0808]">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1.5">Pilih Ruangan (Opsional)</label>
+                        <select id="selectRuangan" name="id_ruangan" onchange="tampilkanInfoKelasRuangan()"
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                            <option value="0">-- Tidak Meminjam Ruangan --</option>
+                            <?php foreach ($ruangan_list as $r): ?>
+                                <option value="<?= $r['id_ruangan'] ?>">
+                                    <?= htmlspecialchars($r['kode_ruangan'] . ' - ' . $r['nama_ruangan'] . ' (Kap. ' . $r['kapasitas'] . ')') ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <!-- Kotak Peringatan Jadwal Kelas Tetap Otomatis -->
+                        <div id="infoKelasRuangan"
+                            class="hidden mt-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-slate-700">
                         </div>
                     </div>
-
-                    <!-- Baris 2: Waktu Mulai & Waktu Selesai -->
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1.5">Waktu Mulai Peminjaman <span class="text-[#DC0808]">*</span></label>
-                            <input type="datetime-local" name="waktu_mulai" required
-                                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#DC0808] focus:border-[#DC0808]">
-                        </div>
-
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1.5">Waktu Selesai Peminjaman <span class="text-[#DC0808]">*</span></label>
-                            <input type="datetime-local" name="waktu_selesai" required
-                                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#DC0808] focus:border-[#DC0808]">
-                        </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1.5">Catatan Penggunaan Ruangan</label>
+                        <input type="text" name="catatan_penggunaan" placeholder="Contoh: Butuh akses proyektor & AC"
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                     </div>
+                </div>
 
-                    <!-- Baris 3: Pilihan Ruangan & Catatan -->
-                    <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
-                        <div class="flex items-center justify-between">
-                            <span class="font-extrabold text-slate-800 text-xs uppercase tracking-wider">1. Reservasi Ruangan (Opsional jika hanya pinjam barang)</span>
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                                <label class="block font-semibold text-slate-700 mb-1">Pilih Ruangan / Lab</label>
-                                <select name="id_ruangan" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
-                                    <option value="0">-- Tidak Meminjam Ruangan --</option>
-                                    <?php foreach ($daftar_ruangan_opsi as $ro): ?>
-                                            <option value="<?= $ro['id_ruangan'] ?>">
-                                                [<?= htmlspecialchars($ro['kode_ruangan']) ?>] <?= htmlspecialchars($ro['nama_ruangan']) ?> — <?= htmlspecialchars($ro['nama_gedung']) ?> (Kap. <?= $ro['kapasitas'] ?>)
-                                            </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block font-semibold text-slate-700 mb-1">Catatan Penggunaan Ruangan</label>
-                                <input type="text" name="catatan_penggunaan" placeholder="Contoh: Butuh akses AC dan proyektor ruang"
-                                       class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Baris 4: Pilihan Unit Barang Fisik -->
-                    <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
-                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <span class="font-extrabold text-slate-800 text-xs uppercase tracking-wider">2. Pilih Unit Barang Inventaris (Opsional jika hanya pinjam ruangan)</span>
-                            <input type="text" id="filterUnitInput" onkeyup="filterUnitChecklist()"
-                                   placeholder="Filter nama barang / kode barcode..."
-                                   class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
-                        </div>
-
-                        <?php if (empty($daftar_barang_opsi)): ?>
-                                <p class="text-slate-400 italic">Saat ini tidak ada unit barang tersedia yang dapat dipinjam.</p>
-                        <?php else: ?>
-                                <div id="listUnitChecklist" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
-                                    <?php foreach ($daftar_barang_opsi as $bo): ?>
-                                            <label class="unit-item flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200 hover:border-[#DC0808] cursor-pointer transition"
-                                                   data-search="<?= strtolower(htmlspecialchars($bo['kode_inventaris'] . ' ' . $bo['nama_barang'] . ' ' . ($bo['merk_tipe'] ?? ''))) ?>">
-                                                <input type="checkbox" name="id_unit_barang[]" value="<?= $bo['id_unit_barang'] ?>"
-                                                       class="mt-0.5 rounded text-[#DC0808] focus:ring-[#DC0808]">
-                                                <div class="min-w-0 flex-1">
-                                                    <div class="flex items-center justify-between gap-1">
-                                                        <span class="font-bold text-[#8f0909] text-[11px]"><?= htmlspecialchars($bo['kode_inventaris']) ?></span>
-                                                        <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">Maks. <?= $bo['maks_hari_pinjam'] ?>h</span>
-                                                    </div>
-                                                    <p class="font-semibold text-slate-800 truncate"><?= htmlspecialchars($bo['nama_barang']) ?></p>
-                                                    <p class="text-[11px] text-slate-400 truncate"><?= htmlspecialchars($bo['nama_ruangan'] ?? 'Gudang Utama') ?></p>
-                                                </div>
-                                            </label>
-                                    <?php endforeach; ?>
-                                </div>
-                        <?php endif; ?>
-                    </div>
-
-                    <!-- Baris 5: Dokumen Pendukung -->
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1.5">Jenis Dokumen Pendukung</label>
-                            <select name="jenis_dokumen" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
-                                <option value="Surat Izin Kegiatan">Surat Izin Kegiatan</option>
-                                <option value="KTM">Kartu Tanda Mahasiswa (KTM)</option>
-                                <option value="Proposal">Proposal Kegiatan</option>
-                                <option value="Lainnya">Dokumen Lainnya</option>
-                            </select>
-                        </div>
-
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1.5">
-                                Unggah Berkas (PDF/JPG/PNG/DOC, Maks. 5MB)
-                                <span id="badgeWajibDok" class="ml-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Wajib sesuai kegiatan</span>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1.5">Pilih Unit Barang Inventaris (Opsional — bisa centang
+                        lebih dari satu)</label>
+                    <div
+                        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-48 overflow-y-auto p-3 rounded-xl border border-slate-200 bg-slate-50">
+                        <?php foreach ($barang_list as $b): ?>
+                            <label
+                                class="flex items-start gap-2 p-2.5 rounded-xl bg-white border border-slate-200 text-xs cursor-pointer hover:border-[#DC0808] transition">
+                                <input type="checkbox" name="unit_barang[]" value="<?= $b['id_unit_barang'] ?>"
+                                    class="mt-0.5 rounded text-[#DC0808] focus:ring-[#DC0808]">
+                                <span>
+                                    <strong class="text-slate-800 block"><?= htmlspecialchars($b['nama_barang']) ?></strong>
+                                    <span class="text-slate-500"><?= htmlspecialchars($b['kode_inventaris']) ?> &bull; Maks
+                                        <?= $b['maks_hari_pinjam'] ?> hr</span>
+                                </span>
                             </label>
-                            <input type="file" name="file_dokumen" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
-                                   class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#8f0909] file:text-white hover:file:bg-[#DC0808]">
-                        </div>
+                        <?php endforeach; ?>
                     </div>
+                </div>
 
-                    <div class="pt-2 flex justify-end gap-3">
-                        <button type="submit"
-                                class="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#8f0909] to-[#DC0808] hover:from-[#750606] hover:to-[#b80606] text-white font-bold shadow-md shadow-red-900/20 transition cursor-pointer">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
-                            </svg>
-                            <span>Kirim Pengajuan Peminjaman</span>
-                        </button>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1.5">Jenis Dokumen Pendukung</label>
+                        <select name="jenis_dokumen"
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                            <option value="Surat Izin Kegiatan">Surat Izin Kegiatan</option>
+                            <option value="Proposal">Proposal Kegiatan</option>
+                            <option value="KTM">Kartu Tanda Mahasiswa (KTM)</option>
+                            <option value="Lainnya">Lainnya</option>
+                        </select>
                     </div>
-                </form>
-            </div>
-        <?php endif; ?>
-<?php endif; ?>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1.5">Unggah Berkas (PDF / JPG / PNG)</label>
+                        <input type="file" name="file_dokumen" accept=".pdf,.jpg,.jpeg,.png"
+                            class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-rose-50 file:text-[#8f0909] hover:file:bg-rose-100">
+                    </div>
+                </div>
 
-<!-- ========================================================================= -->
-<!-- FILTER TAB STATUS & PENCARIAN RIWAYAT PEMINJAMAN                          -->
-<!-- ========================================================================= -->
-<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 mb-6 space-y-4">
-    <!-- Tab Pil Status -->
-    <div class="flex flex-wrap gap-2">
-        <?php
-        $tabs = [
-            '' => ['label' => 'Semua', 'count' => $total_semua],
-            'Menunggu Verifikasi' => ['label' => 'Menunggu Verifikasi', 'count' => $status_counts['Menunggu Verifikasi'] ?? 0],
-            'Disetujui' => ['label' => 'Disetujui', 'count' => $status_counts['Disetujui'] ?? 0],
-            'Sedang Berlangsung' => ['label' => 'Sedang Berlangsung', 'count' => $status_counts['Sedang Berlangsung'] ?? 0],
-            'Selesai' => ['label' => 'Selesai', 'count' => $status_counts['Selesai'] ?? 0],
-            'Ditolak' => ['label' => 'Ditolak', 'count' => $status_counts['Ditolak'] ?? 0],
-            'Dibatalkan' => ['label' => 'Dibatalkan', 'count' => $status_counts['Dibatalkan'] ?? 0],
-        ];
-        foreach ($tabs as $val => $info):
-            $aktif = ($filter_status === $val);
-            ?>
-                <a href="peminjaman.php?<?= http_build_query(array_filter(['status' => $val, 'q' => $keyword])) ?>"
-                   class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold border transition <?= $aktif ? 'bg-[#8f0909] text-white border-[#8f0909] shadow-xs' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-red-50 hover:text-[#8f0909] hover:border-red-200' ?>">
-                    <span><?= $info['label'] ?></span>
-                    <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $aktif ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700' ?>">
-                        <?= $info['count'] ?>
-                    </span>
-                </a>
-        <?php endforeach; ?>
+                <div class="pt-2">
+                    <button type="submit"
+                        class="px-6 py-2.5 bg-gradient-to-r from-[#8f0909] to-[#DC0808] hover:from-[#750606] hover:to-[#b80606] text-white text-sm font-bold rounded-xl shadow-sm transition cursor-pointer">
+                        Kirim Pengajuan Peminjaman
+                    </button>
+                </div>
+            </form>
+        </div>
+    <?php endif; ?>
+
+    <!-- TABEL RIWAYAT PEMINJAMAN USER -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 bg-gradient-to-r from-white to-rose-50/40">
+            <h3 class="font-extrabold text-slate-800 text-sm">Daftar Pengajuan Peminjaman Saya</h3>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] border-b border-slate-200">
+                    <tr>
+                        <th class="px-4 py-3.5">Kode</th>
+                        <th class="px-4 py-3.5">Kegiatan &amp; Jadwal</th>
+                        <th class="px-4 py-3.5">Sarana &amp; Barang Dipinjam</th>
+                        <th class="px-4 py-3.5">Status</th>
+                        <th class="px-4 py-3.5">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <?php if (empty($riwayat_user)): ?>
+                        <tr>
+                            <td colspan="5" class="px-4 py-7 text-center text-slate-400 italic">Belum ada data peminjaman.</td>
+                        </tr>
+                    <?php else: ?>
+                        <?php foreach ($riwayat_user as $ru): ?>
+                            <tr class="hover:bg-rose-50/35 transition">
+                                <td class="px-4 py-3.5">
+                                    <span class="px-2.5 py-1 rounded-lg bg-rose-50 text-[#8f0909] border border-rose-200 font-bold">
+                                        <?= htmlspecialchars($ru['kode_booking']) ?>
+                                    </span>
+                                </td>
+                                <td class="px-4 py-3.5">
+                                    <p class="font-bold text-slate-800"><?= htmlspecialchars($ru['judul_kegiatan']) ?></p>
+                                    <p class="text-slate-500 mt-0.5"><?= date('d M Y H:i', strtotime($ru['waktu_mulai'])) ?> s/d
+                                        <?= date('H:i', strtotime($ru['waktu_selesai'])) ?></p>
+                                </td>
+                                <td class="px-4 py-3.5 text-slate-600">
+                                    <?php if ($ru['daftar_ruangan']): ?>
+                                        <span class="block"><strong>Ruang:</strong>
+                                            <?= htmlspecialchars($ru['daftar_ruangan']) ?></span>
+                                    <?php endif; ?>
+                                    <?php if ($ru['daftar_barang']): ?>
+                                        <span class="block"><strong>Barang:</strong>
+                                            <?= htmlspecialchars($ru['daftar_barang']) ?></span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-4 py-3.5">
+                                    <span
+                                        class="px-2.5 py-1 rounded-full border font-bold text-[11px] <?= badgePinjam($ru['status_peminjaman']) ?>">
+                                        <?= htmlspecialchars($ru['status_peminjaman']) ?>
+                                    </span>
+                                </td>
+                                <td class="px-4 py-3.5">
+                                    <?php if ($ru['status_peminjaman'] === 'Menunggu Verifikasi'): ?>
+                                        <form method="POST" onsubmit="return confirm('Batalkan pengajuan ini?');">
+                                            <input type="hidden" name="aksi" value="batal_user">
+                                            <input type="hidden" name="id_peminjaman" value="<?= $ru['id_peminjaman'] ?>">
+                                            <button type="submit"
+                                                class="text-[#DC0808] hover:underline font-bold cursor-pointer">Batalkan</button>
+                                        </form>
+                                    <?php else: ?>
+                                        <span class="text-slate-400">-</span>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
     </div>
 
-    <!-- Baris Pencarian -->
-    <form method="GET" class="flex flex-col sm:flex-row gap-2.5">
-        <?php if ($filter_status !== ''): ?>
-                <input type="hidden" name="status" value="<?= htmlspecialchars($filter_status) ?>">
-        <?php endif; ?>
-        <input type="text" name="q" value="<?= htmlspecialchars($keyword) ?>"
-               placeholder="Cari kode booking, judul kegiatan, ruangan, atau kode barang..."
-               class="flex-1 px-4 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#DC0808] focus:border-[#DC0808]">
-        <button type="submit" class="px-5 py-2 rounded-xl bg-[#8f0909] hover:bg-[#DC0808] text-white text-xs font-bold transition cursor-pointer">
-            Cari Transaksi
-        </button>
-        <?php if ($keyword !== '' || $filter_status !== ''): ?>
-                <a href="peminjaman.php" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold text-center">
-                    Reset
-                </a>
-        <?php endif; ?>
-    </form>
-</div>
+    <script>
+        const jadwalKelasRuangan = <?= json_encode($kelas_map_form ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 
-<!-- ========================================================================= -->
-<!-- DAFTAR TRANSAKSI PEMINJAMAN (KARTU DETAIL & AKSI)                         -->
-<!-- ========================================================================= -->
-<div class="space-y-4">
-    <?php if (empty($daftar_peminjaman)): ?>
-            <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center">
-                <div class="w-12 h-12 rounded-2xl bg-red-50 text-[#8f0909] flex items-center justify-center mx-auto mb-3">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-                    </svg>
-                </div>
-                <h4 class="font-bold text-slate-800 text-sm">Belum Ada Data Peminjaman</h4>
-                <p class="text-xs text-slate-500 mt-1">Transaksi peminjaman yang sesuai filter belum ditemukan.</p>
-            </div>
-    <?php else: ?>
-            <?php foreach ($daftar_peminjaman as $p): ?>
-                    <?php
-                    $id_pjm = (int) $p['id_peminjaman'];
-                    $riwayat_ap = $approval_map[$id_pjm] ?? [];
-                    $riwayat_dk = $dokumen_map[$id_pjm] ?? [];
-                    $sudah_tahap1 = false;
-                    foreach ($riwayat_ap as $ap) {
-                        if ((int) $ap['tahap_approval'] === 1 && $ap['status_keputusan'] === 'Disetujui') {
-                            $sudah_tahap1 = true;
-                        }
-                    }
-                    ?>
-                    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden hover:border-red-200 transition">
-                        <!-- Header Kartu Transaksi -->
-                        <div class="px-5 py-4 bg-slate-50/80 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="px-2.5 py-1 rounded-lg bg-[#8f0909] text-white font-bold text-xs tracking-wide">
-                                    <?= htmlspecialchars($p['kode_booking']) ?>
-                                </span>
-                                <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold text-xs">
-                                    <?= htmlspecialchars($p['nama_kegiatan']) ?>
-                                </span>
-                                <?php if ($admin_mode): ?>
-                                        <span class="text-xs font-bold text-slate-700">
-                                            &bull; <?= htmlspecialchars($p['nama_peminjam']) ?> <span class="text-slate-400 font-normal">(<?= htmlspecialchars($p['nim_nip']) ?>)</span>
-                                        </span>
-                                <?php endif; ?>
-                            </div>
+        function tampilkanInfoKelasRuangan() {
+            const idRuang = document.getElementById('selectRuangan')?.value || '0';
+            const box = document.getElementById('infoKelasRuangan');
+            if (!box) return;
 
-                            <span class="self-start sm:self-auto px-3 py-1 rounded-full text-xs font-bold border <?= badgeStatusPinjam($p['status_peminjaman']) ?>">
-                                <?= htmlspecialchars($p['status_peminjaman']) ?>
-                            </span>
-                        </div>
+            const list = jadwalKelasRuangan[idRuang];
+            if (!list || list.length === 0) {
+                box.classList.add('hidden');
+                box.innerHTML = '';
+                return;
+            }
 
-                        <!-- Isi Detail Transaksi -->
-                        <div class="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
-                            <!-- Kolom Kiri: Info Kegiatan & Aset Dipinjam (7 Kolom) -->
-                            <div class="lg:col-span-7 space-y-3">
-                                <div>
-                                    <h4 class="font-extrabold text-slate-800 text-sm"><?= htmlspecialchars($p['judul_kegiatan']) ?></h4>
-                                    <p class="text-slate-500 mt-1 flex items-center gap-1.5">
-                                        <svg class="w-4 h-4 text-[#DC0808] flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                                        </svg>
-                                        <span>
-                                            <strong><?= date('d M Y, H:i', strtotime($p['waktu_mulai'])) ?></strong>
-                                            s/d
-                                            <strong><?= date('d M Y, H:i', strtotime($p['waktu_selesai'])) ?></strong>
-                                        </span>
-                                    </p>
-                                </div>
+            const items = list.map(item =>
+                `<li><strong>${item.hari} (${item.jam})</strong> &mdash; ${item.kelas}: ${item.matkul}</li>`
+            ).join('');
 
-                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Ruangan Direservasi</span>
-                                        <p class="font-semibold text-slate-800">
-                                            <?= $p['daftar_ruangan'] ? htmlspecialchars($p['daftar_ruangan']) : '<span class="text-slate-400 italic font-normal">Tidak meminjam ruangan</span>' ?>
-                                        </p>
-                                    </div>
-
-                                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Unit Barang Dipinjam</span>
-                                        <p class="font-semibold text-slate-800">
-                                            <?= $p['daftar_barang'] ? htmlspecialchars($p['daftar_barang']) : '<span class="text-slate-400 italic font-normal">Tidak meminjam barang</span>' ?>
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <!-- Info Serah Terima Aset jika sudah ada -->
-                                <?php if (!empty($p['id_serah_terima'])): ?>
-                                        <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-900">
-                                            <span class="font-bold block mb-0.5">Berita Acara Serah Terima Aset:</span>
-                                            <p>
-                                                Ambil Aktual: <strong><?= date('d M Y H:i', strtotime($p['waktu_ambil_aktual'])) ?></strong>
-                                                <?php if (!empty($p['waktu_kembali_aktual'])): ?>
-                                                        &bull; Kembali Aktual: <strong><?= date('d M Y H:i', strtotime($p['waktu_kembali_aktual'])) ?></strong>
-                                                <?php endif; ?>
-                                            </p>
-                                            <?php if (!empty($p['catatan_berita_acara'])): ?>
-                                                    <p class="text-[11px] text-emerald-700 mt-0.5"><?= htmlspecialchars($p['catatan_berita_acara']) ?></p>
-                                            <?php endif; ?>
-                                        </div>
-                                <?php endif; ?>
-                            </div>
-
-                            <!-- Kolom Kanan: Dokumen, Riwayat Approval, & Tombol Aksi (5 Kolom) -->
-                            <div class="lg:col-span-5 lg:border-l lg:border-slate-100 lg:pl-5 flex flex-col justify-between space-y-4">
-                                <div class="space-y-3">
-                                    <!-- Dokumen Pendukung -->
-                                    <div>
-                                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Dokumen Pendukung</span>
-                                        <?php if (empty($riwayat_dk)): ?>
-                                                <span class="text-slate-400 italic">Tidak ada lampiran dokumen</span>
-                                        <?php else: ?>
-                                                <div class="space-y-1.5">
-                                                    <?php foreach ($riwayat_dk as $dk): ?>
-                                                            <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200/80">
-                                                                <a href="<?= htmlspecialchars($dk['file_path']) ?>" target="_blank"
-                                                                   class="font-bold text-[#8f0909] hover:underline truncate">
-                                                                    <?= htmlspecialchars($dk['jenis_dokumen']) ?> &#8599;
-                                                                </a>
-                                                                <div class="flex items-center gap-1.5 flex-shrink-0">
-                                                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold <?= $dk['status_verifikasi'] === 'Valid' ? 'bg-emerald-100 text-emerald-700' : ($dk['status_verifikasi'] === 'Tidak Valid' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700') ?>">
-                                                                        <?= htmlspecialchars($dk['status_verifikasi']) ?>
-                                                                    </span>
-                                                                    <?php if ($admin_mode && $dk['status_verifikasi'] === 'Pending'): ?>
-                                                                            <form method="POST" class="inline-flex gap-1">
-                                                                                <input type="hidden" name="aksi" value="verifikasi_dokumen">
-                                                                                <input type="hidden" name="id_dokumen" value="<?= $dk['id_dokumen'] ?>">
-                                                                                <button type="submit" name="status_verifikasi" value="Valid"
-                                                                                        class="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700 cursor-pointer">
-                                                                                    Valid
-                                                                                </button>
-                                                                                <button type="submit" name="status_verifikasi" value="Tidak Valid"
-                                                                                        class="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold hover:bg-rose-700 cursor-pointer">
-                                                                                    Tolak
-                                                                                </button>
-                                                                            </form>
-                                                                    <?php endif; ?>
-                                                                </div>
-                                                            </div>
-                                                    <?php endforeach; ?>
-                                                </div>
-                                        <?php endif; ?>
-                                    </div>
-
-                                    <!-- Riwayat Persetujuan Berjenjang -->
-                                    <div>
-                                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Riwayat Persetujuan Berjenjang</span>
-                                        <?php if (empty($riwayat_ap)): ?>
-                                                <span class="text-slate-400 italic">Menunggu pemeriksaan petugas</span>
-                                        <?php else: ?>
-                                                <ul class="space-y-1.5">
-                                                    <?php foreach ($riwayat_ap as $ap): ?>
-                                                            <li class="p-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
-                                                                <div class="flex items-center justify-between">
-                                                                    <span class="font-bold text-slate-700">
-                                                                        Tahap <?= (int) $ap['tahap_approval'] ?> (<?= htmlspecialchars($ap['nama_approver']) ?>)
-                                                                    </span>
-                                                                    <span class="font-bold <?= $ap['status_keputusan'] === 'Disetujui' ? 'text-emerald-600' : 'text-rose-600' ?>">
-                                                                        <?= htmlspecialchars($ap['status_keputusan']) ?>
-                                                                    </span>
-                                                                </div>
-                                                                <?php if (!empty($ap['catatan_approver'])): ?>
-                                                                        <p class="text-slate-500 mt-0.5">"<?= htmlspecialchars($ap['catatan_approver']) ?>"</p>
-                                                                <?php endif; ?>
-                                                            </li>
-                                                    <?php endforeach; ?>
-                                                </ul>
-                                        <?php endif; ?>
-                                    </div>
-                                </div>
-
-                                <!-- TOMBOL AKSI SESUAI PERAN & STATUS -->
-                                <div class="pt-3 border-t border-slate-100">
-                                    <?php if (!$admin_mode): ?>
-                                            <?php if (in_array($p['status_peminjaman'], ['Menunggu Verifikasi', 'Disetujui'], true)): ?>
-                                                    <form method="POST" onsubmit="return confirm('Batalkan pengajuan peminjaman <?= htmlspecialchars($p['kode_booking']) ?>?');">
-                                                        <input type="hidden" name="aksi" value="batalkan_peminjaman">
-                                                        <input type="hidden" name="id_peminjaman" value="<?= $id_pjm ?>">
-                                                        <button type="submit"
-                                                                class="w-full py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 font-bold transition cursor-pointer">
-                                                            Batalkan Pengajuan
-                                                        </button>
-                                                    </form>
-                                            <?php endif; ?>
-                                    <?php else: ?>
-                                            <!-- AKSI ADMIN: APPROVAL BERJENJANG -->
-                                            <?php if ($p['status_peminjaman'] === 'Menunggu Verifikasi'): ?>
-                                                    <form method="POST" class="space-y-2">
-                                                        <input type="hidden" name="aksi" value="proses_approval">
-                                                        <input type="hidden" name="id_peminjaman" value="<?= $id_pjm ?>">
-                                                        <input type="text" name="catatan_approver" placeholder="Catatan verifikasi/persetujuan (opsional)..."
-                                                               class="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs">
-                                                        <div class="flex flex-wrap gap-1.5">
-                                                            <?php if (!$sudah_tahap1): ?>
-                                                                    <button type="submit" name="tahap_approval" value="1"
-                                                                            onclick="this.form.status_keputusan.value='Disetujui'"
-                                                                            class="flex-1 py-1.5 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold transition cursor-pointer">
-                                                                        Verifikasi Tahap 1
-                                                                    </button>
-                                                            <?php endif; ?>
-                                                            <button type="submit" name="tahap_approval" value="2"
-                                                                    onclick="this.form.status_keputusan.value='Disetujui'"
-                                                                    class="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition cursor-pointer">
-                                                                Setujui Final
-                                                            </button>
-                                                            <button type="submit" name="tahap_approval" value="<?= $sudah_tahap1 ? '2' : '1' ?>"
-                                                                    onclick="this.form.status_keputusan.value='Ditolak'"
-                                                                    class="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold transition cursor-pointer">
-                                                                Tolak
-                                                            </button>
-                                                            <input type="hidden" name="status_keputusan" value="Disetujui">
-                                                        </div>
-                                                    </form>
-                                            <?php elseif ($p['status_peminjaman'] === 'Disetujui'): ?>
-                                                    <!-- AKSI ADMIN: SERAH TERIMA PENGAMBILAN -->
-                                                    <form method="POST" class="space-y-2">
-                                                        <input type="hidden" name="aksi" value="serah_terima_ambil">
-                                                        <input type="hidden" name="id_peminjaman" value="<?= $id_pjm ?>">
-                                                        <input type="text" name="catatan_berita_acara" placeholder="Catatan serah terima kunci / unit barang..."
-                                                               class="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs">
-                                                        <button type="submit"
-                                                                class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#8f0909] to-[#DC0808] hover:from-[#750606] hover:to-[#b80606] text-white font-bold shadow-xs transition cursor-pointer">
-                                                            Serah Terima Ambil (Check-Out)
-                                                        </button>
-                                                    </form>
-                                            <?php elseif ($p['status_peminjaman'] === 'Sedang Berlangsung'): ?>
-                                                    <!-- AKSI ADMIN: SERAH TERIMA PENGEMBALIAN -->
-                                                    <form method="POST" class="space-y-2">
-                                                        <input type="hidden" name="aksi" value="serah_terima_kembali">
-                                                        <input type="hidden" name="id_peminjaman" value="<?= $id_pjm ?>">
-                                                        <div class="grid grid-cols-2 gap-1.5">
-                                                            <input type="text" name="kondisi_saat_kembali" value="Baik" placeholder="Kondisi kembali"
-                                                                   class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs">
-                                                            <input type="text" name="catatan_kembali" placeholder="Catatan pengembalian..."
-                                                                   class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs">
-                                                        </div>
-                                                        <button type="submit"
-                                                                class="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs transition cursor-pointer">
-                                                            Catat Pengembalian (Check-In)
-                                                        </button>
-                                                    </form>
-                                            <?php endif; ?>
-                                    <?php endif; ?>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-            <?php endforeach; ?>
-    <?php endif; ?>
-</div>
-
-<script>
-function toggleFormPinjam() {
-    const panel = document.getElementById('panelFormPinjam');
-    if (panel) {
-        panel.classList.toggle('hidden');
-        if (!panel.classList.contains('hidden')) {
-            panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            box.innerHTML = `
+            <span class="font-extrabold text-[#8f0909] block mb-1">Perhatian — Jadwal Kelas Tetap di Ruangan Ini (Tidak Bisa Dibooking):</span>
+            <ul class="list-disc list-inside space-y-0.5 text-slate-700">${items}</ul>
+        `;
+            box.classList.remove('hidden');
         }
-    }
-}
+    </script>
 
-function filterUnitChecklist() {
-    const q = (document.getElementById('filterUnitInput')?.value || '').toLowerCase();
-    document.querySelectorAll('.unit-item').forEach(item => {
-        const hay = item.getAttribute('data-search') || '';
-        item.style.display = hay.includes(q) ? 'flex' : 'none';
-    });
-}
-
-const selJk = document.getElementById('selectJenisKegiatan');
-const badgeDok = document.getElementById('badgeWajibDok');
-if (selJk && badgeDok) {
-    const syncWajibDok = () => {
-        const opt = selJk.options[selJk.selectedIndex];
-        const wajib = opt?.getAttribute('data-wajib') === '1';
-        badgeDok.textContent = wajib ? 'Wajib diunggah' : 'Opsional';
-        badgeDok.className = wajib
-            ? 'ml-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-[#8f0909]'
-            : 'ml-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
-    };
-    selJk.addEventListener('change', syncWajibDok);
-    syncWajibDok();
-}
-</script>
+<?php else: ?>
+    <!-- =============================================================== -->
+    <!-- TAMPILAN ADMIN: APPROVAL BERJENJANG & SERAH TERIMA ASET         -->
+    <!-- =============================================================== -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div
+            class="px-5 py-4 border-b border-slate-200 bg-gradient-to-r from-white to-rose-50/40 flex justify-between items-center">
+            <div>
+                <h3 class="font-extrabold text-slate-800 text-base">Daftar Transaksi Peminjaman Sarpras</h3>
+                <p class="text-xs text-slate-500">Login sebagai <strong
+                        class="text-[#8f0909]"><?= htmlspecialchars($_SESSION['nama_role']) ?></strong> &mdash; Verifikasi
+                    berjenjang &amp; berita acara serah terima</p>
+            </div>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] border-b border-slate-200">
+                    <tr>
+                        <th class="px-4 py-3.5">Kode &amp; Peminjam</th>
+                        <th class="px-4 py-3.5">Kegiatan &amp; Jadwal</th>
+                        <th class="px-4 py-3.5">Aset Dipinjam</th>
+                        <th class="px-4 py-3.5">Status &amp; Jenjang</th>
+                        <th class="px-4 py-3.5">Tindakan Petugas</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <?php foreach ($semua_peminjaman as $sp): ?>
+                        <tr class="hover:bg-rose-50/35 transition align-top">
+                            <td class="px-4 py-3.5">
+                                <span
+                                    class="font-extrabold text-[#8f0909] block"><?= htmlspecialchars($sp['kode_booking']) ?></span>
+                                <span class="text-slate-700 font-semibold"><?= htmlspecialchars($sp['nama_peminjam']) ?></span>
+                                <span class="text-slate-400 block"><?= htmlspecialchars($sp['nim_nip']) ?></span>
+                            </td>
+                            <td class="px-4 py-3.5">
+                                <p class="font-bold text-slate-800"><?= htmlspecialchars($sp['judul_kegiatan']) ?></p>
+                                <p class="text-slate-500 mt-0.5"><?= date('d M Y H:i', strtotime($sp['waktu_mulai'])) ?> &ndash;
+                                    <?= date('H:i', strtotime($sp['waktu_selesai'])) ?></p>
+                                <?php if ($sp['file_dokumen']): ?>
+                                    <a href="<?= htmlspecialchars($sp['file_dokumen']) ?>" target="_blank"
+                                        class="inline-block mt-1 text-[#DC0808] hover:underline font-semibold">
+                                        Lihat Dokumen Syarat &nearr;
+                                    </a>
+                                <?php endif; ?>
+                            </td>
+                            <td class="px-4 py-3.5 text-slate-600 max-w-xs">
+                                <?php if ($sp['daftar_ruangan']): ?>
+                                    <span class="block"><strong>Ruang:</strong>
+                                        <?= htmlspecialchars($sp['daftar_ruangan']) ?></span>
+                                <?php endif; ?>
+                                <?php if ($sp['daftar_barang']): ?>
+                                    <span class="block"><strong>Barang:</strong>
+                                        <?= htmlspecialchars($sp['daftar_barang']) ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="px-4 py-3.5">
+                                <span
+                                    class="px-2.5 py-1 rounded-full border font-bold text-[11px] inline-block <?= badgePinjam($sp['status_peminjaman']) ?>">
+                                    <?= htmlspecialchars($sp['status_peminjaman']) ?>
+                                </span>
+                                <?php if ($sp['status_peminjaman'] === 'Menunggu Verifikasi'): ?>
+                                    <span
+                                        class="block mt-1 text-[11px] <?= $sp['tahap1_ok'] > 0 ? 'text-[#8f0909] font-semibold' : 'text-slate-400' ?>">
+                                        <?= $sp['tahap1_ok'] > 0 ? 'Tahap 1 OK (Menunggu Final)' : 'Belum Verifikasi Tahap 1' ?>
+                                    </span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="px-4 py-3.5">
+                                <?php if ($sp['status_peminjaman'] === 'Menunggu Verifikasi'): ?>
+                                    <form method="POST" class="space-y-1.5">
+                                        <input type="hidden" name="id_peminjaman" value="<?= $sp['id_peminjaman'] ?>">
+                                        <input type="text" name="catatan_approver" placeholder="Catatan petugas..."
+                                            class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                                        <div class="flex flex-wrap gap-1.5">
+                                            <?php if ($_SESSION['nama_role'] === 'Laboran' && (int) $sp['tahap1_ok'] === 0): ?>
+                                                <button type="submit" name="aksi" value="approve_tahap1"
+                                                    class="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold cursor-pointer">
+                                                    Verifikasi Tahap 1
+                                                </button>
+                                            <?php endif; ?>
+                                            <button type="submit" name="aksi" value="approve_final"
+                                                class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold cursor-pointer">
+                                                Setujui Final
+                                            </button>
+                                            <button type="submit" name="aksi" value="tolak_pinjam"
+                                                class="px-2.5 py-1 bg-[#DC0808] hover:bg-[#b50606] text-white rounded-lg font-bold cursor-pointer">
+                                                Tolak
+                                            </button>
+                                        </div>
+                                    </form>
+                                <?php elseif ($sp['status_peminjaman'] === 'Disetujui'): ?>
+                                    <form method="POST">
+                                        <input type="hidden" name="id_peminjaman" value="<?= $sp['id_peminjaman'] ?>">
+                                        <button type="submit" name="aksi" value="serah_ambil"
+                                            class="px-3 py-1.5 bg-[#8f0909] hover:bg-[#DC0808] text-white rounded-lg font-bold cursor-pointer">
+                                            Serah Terima Ambil
+                                        </button>
+                                    </form>
+                                <?php elseif ($sp['status_peminjaman'] === 'Sedang Berlangsung'): ?>
+                                    <form method="POST">
+                                        <input type="hidden" name="id_peminjaman" value="<?= $sp['id_peminjaman'] ?>">
+                                        <button type="submit" name="aksi" value="serah_kembali"
+                                            class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold cursor-pointer">
+                                            Catat Pengembalian
+                                        </button>
+                                    </form>
+                                <?php else: ?>
+                                    <span class="text-slate-400">Selesai diproses</span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+<?php endif; ?>
 
 <?php include 'includes/footer.php'; ?>

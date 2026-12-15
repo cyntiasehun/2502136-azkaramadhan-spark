@@ -1,13 +1,13 @@
 <?php
 require_once 'includes/auth_check.php';
 wajibAdmin();
-$page_title = 'Master Ruangan & Inventaris Unit';
+$page_title = 'Master Ruangan, Jadwal Kelas & Inventaris';
 
 $pesan_sukses = '';
 $pesan_error = '';
 
 // =========================================================================
-// AKSI POST: TAMBAH RUANGAN, UPDATE STATUS RUANGAN, TAMBAH BARANG & UNIT
+// AKSI POST: RUANGAN, KATALOG, UNIT BARANG, & JADWAL KELAS TETAP
 // =========================================================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $aksi = $_POST['aksi'] ?? '';
@@ -27,10 +27,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 (int) $_POST['kapasitas']
             ]);
             $pesan_sukses = "Ruangan baru berhasil ditambahkan ke master sarana.";
+
         } elseif ($aksi === 'ubah_status_ruangan') {
             $stmt = $pdo->prepare("UPDATE ruangan SET status_ruangan = ? WHERE id_ruangan = ?");
             $stmt->execute([$_POST['status_ruangan'], (int) $_POST['id_ruangan']]);
             $pesan_sukses = "Status ruangan berhasil diperbarui.";
+
         } elseif ($aksi === 'tambah_katalog_barang') {
             $stmt = $pdo->prepare("
                 INSERT INTO barang (id_kategori_barang, kode_katalog, nama_barang, merk_tipe, maks_hari_pinjam, boleh_dipinjam_mahasiswa)
@@ -45,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 isset($_POST['boleh_dipinjam_mahasiswa']) ? 1 : 0
             ]);
             $pesan_sukses = "Jenis barang baru berhasil ditambahkan ke katalog.";
+
         } elseif ($aksi === 'tambah_unit_barang') {
             $id_ruangan = (int) $_POST['id_ruangan'];
             $stmt = $pdo->prepare("
@@ -60,6 +63,75 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 (int) $_POST['tahun_pengadaan']
             ]);
             $pesan_sukses = "Unit fisik barang ber-barcode berhasil didaftarkan.";
+
+        } elseif ($aksi === 'tambah_jadwal_kelas') {
+            $id_ruangan = (int) ($_POST['id_ruangan'] ?? 0);
+            $hari = $_POST['hari'] ?? '';
+            $jam_mulai = $_POST['jam_mulai'] ?? '';
+            $jam_selesai = $_POST['jam_selesai'] ?? '';
+            $kode_matkul = strtoupper(trim($_POST['kode_matkul'] ?? ''));
+            $nama_matkul = trim($_POST['nama_matkul'] ?? '');
+            $kelas = trim($_POST['kelas'] ?? '');
+            $nama_dosen = trim($_POST['nama_dosen'] ?? '');
+
+            $hari_valid = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+            if ($id_ruangan <= 0 || !in_array($hari, $hari_valid, true) || $jam_mulai === '' || $jam_selesai === '' || $nama_matkul === '' || $kelas === '') {
+                $pesan_error = "Ruangan, hari, jam mulai/selesai, nama mata kuliah, dan kelas wajib diisi.";
+            } elseif (strtotime($jam_selesai) <= strtotime($jam_mulai)) {
+                $pesan_error = "Jam selesai kuliah harus lebih akhir daripada jam mulai.";
+            } else {
+                $jam_mulai_sql = date('H:i:s', strtotime($jam_mulai));
+                $jam_selesai_sql = date('H:i:s', strtotime($jam_selesai));
+
+                // Cek bentrok dengan jadwal kelas aktif lain di ruangan & hari yang sama
+                $stmtBentrokKelas = $pdo->prepare("
+                    SELECT nama_matkul, kelas, jam_mulai, jam_selesai
+                    FROM jadwal_kuliah_tetap
+                    WHERE id_ruangan = ?
+                      AND hari = ?
+                      AND status_jadwal = 'Aktif'
+                      AND (jam_mulai < ? AND jam_selesai > ?)
+                    LIMIT 1
+                ");
+                $stmtBentrokKelas->execute([$id_ruangan, $hari, $jam_selesai_sql, $jam_mulai_sql]);
+                $bentrok_data = $stmtBentrokKelas->fetch();
+
+                if ($bentrok_data) {
+                    $jm = substr($bentrok_data['jam_mulai'], 0, 5);
+                    $js = substr($bentrok_data['jam_selesai'], 0, 5);
+                    $pesan_error = "Jadwal bentrok! Ruangan tersebut sudah dipakai {$bentrok_data['nama_matkul']} ({$bentrok_data['kelas']}) pada hari {$hari} pukul {$jm}–{$js}.";
+                } else {
+                    $stmtInsJadwal = $pdo->prepare("
+                        INSERT INTO jadwal_kuliah_tetap (id_ruangan, hari, jam_mulai, jam_selesai, kode_matkul, nama_matkul, kelas, nama_dosen, status_jadwal)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Aktif')
+                    ");
+                    $stmtInsJadwal->execute([
+                        $id_ruangan,
+                        $hari,
+                        $jam_mulai_sql,
+                        $jam_selesai_sql,
+                        $kode_matkul !== '' ? $kode_matkul : null,
+                        $nama_matkul,
+                        $kelas,
+                        $nama_dosen !== '' ? $nama_dosen : null
+                    ]);
+                    $pesan_sukses = "Jadwal kelas tetap <strong>" . htmlspecialchars($nama_matkul) . " (" . htmlspecialchars($kelas) . ")</strong> berhasil ditambahkan.";
+                }
+            }
+
+        } elseif ($aksi === 'ubah_status_jadwal') {
+            $id_jadwal = (int) ($_POST['id_jadwal'] ?? 0);
+            $status_jadwal = ($_POST['status_jadwal'] ?? 'Aktif') === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
+            $stmt = $pdo->prepare("UPDATE jadwal_kuliah_tetap SET status_jadwal = ? WHERE id_jadwal = ?");
+            $stmt->execute([$status_jadwal, $id_jadwal]);
+            $pesan_sukses = "Status jadwal kelas berhasil diperbarui menjadi <strong>{$status_jadwal}</strong>.";
+
+        } elseif ($aksi === 'hapus_jadwal_kelas') {
+            $id_jadwal = (int) ($_POST['id_jadwal'] ?? 0);
+            $stmt = $pdo->prepare("DELETE FROM jadwal_kuliah_tetap WHERE id_jadwal = ?");
+            $stmt->execute([$id_jadwal]);
+            $pesan_sukses = "Jadwal kelas tetap berhasil dihapus.";
         }
     } catch (PDOException $e) {
         $pesan_error = "Terjadi kesalahan database: " . $e->getMessage();
@@ -74,12 +146,29 @@ $unit_list = $pdo->query("SELECT * FROM unit_bagian ORDER BY nama_unit")->fetchA
 $kategori_list = $pdo->query("SELECT * FROM kategori_barang ORDER BY nama_kategori")->fetchAll();
 $katalog_list = $pdo->query("SELECT * FROM barang ORDER BY nama_barang")->fetchAll();
 
+$dosen_list = $pdo->query("
+    SELECT DISTINCT pg.nama_lengkap
+    FROM pengguna pg
+    JOIN pengguna_role pr ON pg.id_pengguna = pr.id_pengguna
+    JOIN role r ON pr.id_role = r.id_role
+    WHERE r.nama_role = 'Dosen' AND pg.status_akun = 'Aktif'
+    ORDER BY pg.nama_lengkap ASC
+")->fetchAll(PDO::FETCH_COLUMN);
+
 $ruangan_data = $pdo->query("
     SELECT r.*, g.nama_gedung, u.nama_unit
     FROM ruangan r
     JOIN gedung_lokasi g ON r.id_gedung = g.id_gedung
     JOIN unit_bagian u ON r.id_unit = u.id_unit
     ORDER BY g.kode_gedung, r.kode_ruangan
+")->fetchAll();
+
+$jadwal_kelas_data = $pdo->query("
+    SELECT j.*, r.kode_ruangan, r.nama_ruangan, g.nama_gedung
+    FROM jadwal_kuliah_tetap j
+    JOIN ruangan r ON j.id_ruangan = r.id_ruangan
+    JOIN gedung_lokasi g ON r.id_gedung = g.id_gedung
+    ORDER BY FIELD(j.hari, 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'), j.jam_mulai ASC, r.kode_ruangan ASC
 ")->fetchAll();
 
 $unit_barang_data = $pdo->query("
@@ -103,6 +192,13 @@ foreach ($unit_barang_data as $ub) {
     }
 }
 
+$jumlah_jadwal_aktif = 0;
+foreach ($jadwal_kelas_data as $jk) {
+    if ($jk['status_jadwal'] === 'Aktif') {
+        $jumlah_jadwal_aktif++;
+    }
+}
+
 function badgeUnit(string $s): string
 {
     return match ($s) {
@@ -122,7 +218,7 @@ include 'includes/header.php';
             <svg class="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
             </svg>
-            <div><?= htmlspecialchars($pesan_sukses) ?></div>
+            <div><?= $pesan_sukses ?></div>
         </div>
 <?php endif; ?>
 
@@ -136,21 +232,36 @@ include 'includes/header.php';
 <?php endif; ?>
 
 <!-- HERO HEADER MASTER SARPRAS -->
-<div class="mb-6 rounded-2xl p-5 bg-gradient-to-r from-[#8f0909] via-[#a30c0c] to-[#DC0808] border border-[#6e0606] text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
+<div class="mb-6 rounded-2xl p-5 bg-gradient-to-r from-[#8f0909] via-[#a30c0c] to-[#DC0808] border border-[#6e0606] text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
     <div>
         <span class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-black/25 text-[#FBBF24] border border-white/15 mb-1.5">
             Administrasi Sarpras
         </span>
-        <h3 class="font-extrabold text-base sm:text-lg text-white">Manajemen Master Ruangan, Katalog &amp; Unit Barang</h3>
+        <h3 class="font-extrabold text-base sm:text-lg text-white">Manajemen Master Ruangan, Jadwal Kelas &amp; Unit Barang</h3>
         <p class="text-xs text-white/85 mt-0.5">
-            Kelola data sarana ruangan/laboratorium, jenis katalog barang, dan registrasi unit fisik ber-barcode.
+            Kelola data sarana ruangan, jadwal kuliah tetap prodi, katalog barang, dan registrasi unit fisik ber-barcode.
         </p>
+        <div class="flex flex-wrap gap-2 mt-3 text-[11px] font-semibold">
+            <a href="#jadwal-kelas" class="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/20 transition">
+                &darr; Kelola Jadwal Kelas
+            </a>
+            <a href="#master-ruangan" class="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/20 transition">
+                &darr; Daftar Ruangan
+            </a>
+            <a href="#master-unit" class="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/20 transition">
+                &darr; Unit Barang
+            </a>
+        </div>
     </div>
 
-    <div class="grid grid-cols-3 gap-2.5 text-center flex-shrink-0">
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center flex-shrink-0">
         <div class="px-3.5 py-2 rounded-xl bg-black/20 border border-white/15">
             <span class="text-base font-extrabold text-[#FBBF24] block leading-tight"><?= count($ruangan_data) ?></span>
             <span class="text-[10px] text-white/80 font-semibold">Ruangan</span>
+        </div>
+        <div class="px-3.5 py-2 rounded-xl bg-black/20 border border-white/15">
+            <span class="text-base font-extrabold text-amber-200 block leading-tight"><?= $jumlah_jadwal_aktif ?></span>
+            <span class="text-[10px] text-white/80 font-semibold">Kelas Aktif</span>
         </div>
         <div class="px-3.5 py-2 rounded-xl bg-black/20 border border-white/15">
             <span class="text-base font-extrabold text-white block leading-tight"><?= count($katalog_list) ?></span>
@@ -163,7 +274,7 @@ include 'includes/header.php';
     </div>
 </div>
 
-<!-- FORM INPUT MASTER (3 KOLOM) -->
+<!-- FORM INPUT MASTER ASET (3 KOLOM) -->
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
     <!-- Form 1: Tambah Ruangan -->
     <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
@@ -193,7 +304,7 @@ include 'includes/header.php';
                 <div class="grid grid-cols-2 gap-2">
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">Kode Ruang</label>
-                        <input type="text" name="kode_ruangan" required placeholder="R-A301"
+                        <input type="text" name="kode_ruangan" required placeholder="S-402"
                                class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                     </div>
                     <div>
@@ -208,7 +319,7 @@ include 'includes/header.php';
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">Nama Ruangan</label>
-                    <input type="text" name="nama_ruangan" required placeholder="Ruang Kuliah A301"
+                    <input type="text" name="nama_ruangan" required placeholder="Ruang Kuliah S402"
                            class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                 </div>
                 <button type="submit"
@@ -332,8 +443,203 @@ include 'includes/header.php';
     </div>
 </div>
 
+<!-- ======================================================================= -->
+<!-- BAGIAN 4: KELOLA JADWAL KELAS TETAP PRODI (FORM + TABEL DAFTAR)         -->
+<!-- ======================================================================= -->
+<div id="jadwal-kelas" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mb-8">
+    <div class="px-5 py-4 border-b border-slate-200 bg-gradient-to-r from-red-50/80 via-white to-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <span class="w-7 h-7 rounded-xl bg-gradient-to-br from-[#8f0909] to-[#DC0808] text-[#FBBF24] text-xs font-extrabold flex items-center justify-center shadow-xs">
+                4
+            </span>
+            <div>
+                <h3 class="font-extrabold text-slate-800 text-sm">Kelola Jadwal Kelas Tetap Prodi</h3>
+                <p class="text-xs text-slate-500">Jadwal aktif otomatis mengunci peminjaman ruangan di Katalog &amp; Form Booking pada hari dan jam kuliah tersebut.</p>
+            </div>
+        </div>
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 border border-red-200 text-[#8f0909] text-xs font-bold self-start sm:self-auto">
+            <?= $jumlah_jadwal_aktif ?> Jadwal Aktif / <?= count($jadwal_kelas_data) ?> Total
+        </span>
+    </div>
+
+    <!-- Form Tambah Jadwal Kelas Tetap -->
+    <div class="p-5 bg-slate-50/60 border-b border-slate-200">
+        <form method="POST" class="space-y-3 text-xs">
+            <input type="hidden" name="aksi" value="tambah_jadwal_kelas">
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Ruangan Kuliah *</label>
+                    <select name="id_ruangan" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                        <option value="">-- Pilih Ruangan --</option>
+                        <?php foreach ($ruangan_data as $r): ?>
+                                <option value="<?= $r['id_ruangan'] ?>">
+                                    <?= htmlspecialchars($r['kode_ruangan'] . ' — ' . $r['nama_ruangan']) ?>
+                                </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Hari Kuliah *</label>
+                    <select name="hari" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                        <?php foreach (['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as $hr): ?>
+                                <option value="<?= $hr ?>"><?= $hr ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Jam Mulai *</label>
+                        <input type="time" name="jam_mulai" required value="08:00"
+                               class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Jam Selesai *</label>
+                        <input type="time" name="jam_selesai" required value="10:30"
+                               class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Kelas *</label>
+                    <input type="text" name="kelas" required placeholder="Contoh: Kelas A / Kelas B"
+                           class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Kode Mata Kuliah</label>
+                    <input type="text" name="kode_matkul" placeholder="Contoh: IK-201"
+                           class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                </div>
+
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Nama Mata Kuliah *</label>
+                    <input type="text" name="nama_matkul" required placeholder="Contoh: Sistem Basis Data"
+                           class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                </div>
+
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Dosen Pengampu</label>
+                    <input type="text" name="nama_dosen" list="daftarDosen" placeholder="Pilih atau ketik nama dosen..."
+                           class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                    <datalist id="daftarDosen">
+                        <?php foreach ($dosen_list as $dsn): ?>
+                                <option value="<?= htmlspecialchars($dsn) ?>">
+                        <?php endforeach; ?>
+                    </datalist>
+                </div>
+
+                <div>
+                    <button type="submit"
+                            class="w-full py-2.5 px-4 bg-gradient-to-r from-[#8f0909] to-[#DC0808] hover:from-[#750606] hover:to-[#b80606] text-white font-bold rounded-xl shadow-xs transition cursor-pointer">
+                        + Tambah Jadwal Kelas
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <!-- Filter & Tabel Daftar Jadwal Kelas Tetap -->
+    <div class="px-5 py-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white">
+        <div class="flex items-center gap-2 text-xs">
+            <label for="filterHariKelas" class="font-bold text-slate-600">Filter Hari:</label>
+            <select id="filterHariKelas" onchange="filterJadwalKelas()"
+                    class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                <option value="">Semua Hari</option>
+                <?php foreach (['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as $hr): ?>
+                        <option value="<?= $hr ?>"><?= $hr ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <input type="text" id="cariJadwalKelas" onkeyup="filterJadwalKelas()"
+               placeholder="Cari mata kuliah, kelas, kode ruang, dosen..."
+               class="px-3.5 py-1.5 rounded-xl border border-slate-300 text-xs w-full sm:w-72 focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+    </div>
+
+    <div class="overflow-x-auto">
+        <table id="tabelJadwalKelas" class="w-full text-left text-xs">
+            <thead class="bg-slate-50 text-slate-500 uppercase">
+                <tr>
+                    <th class="px-4 py-3">Hari &amp; Jam</th>
+                    <th class="px-4 py-3">Ruangan</th>
+                    <th class="px-4 py-3">Mata Kuliah</th>
+                    <th class="px-4 py-3">Kelas</th>
+                    <th class="px-4 py-3">Dosen Pengampu</th>
+                    <th class="px-4 py-3">Status &amp; Aksi</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                <?php if (empty($jadwal_kelas_data)): ?>
+                        <tr>
+                            <td colspan="6" class="px-4 py-6 text-center text-slate-400 italic">
+                                Belum ada jadwal kelas tetap prodi yang terdaftar.
+                            </td>
+                        </tr>
+                <?php else: ?>
+                        <?php foreach ($jadwal_kelas_data as $jk): ?>
+                            <tr data-hari="<?= htmlspecialchars($jk['hari']) ?>" class="hover:bg-red-50/30 transition <?= $jk['status_jadwal'] === 'Nonaktif' ? 'opacity-60 bg-slate-50/50' : '' ?>">
+                                <td class="px-4 py-3 whitespace-nowrap">
+                                    <span class="inline-block px-2.5 py-0.5 rounded-md bg-red-50 text-[#8f0909] font-extrabold border border-red-200 mr-1.5">
+                                        <?= htmlspecialchars($jk['hari']) ?>
+                                    </span>
+                                    <span class="font-bold text-slate-700">
+                                        <?= substr($jk['jam_mulai'], 0, 5) ?> &ndash; <?= substr($jk['jam_selesai'], 0, 5) ?>
+                                    </span>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <span class="font-extrabold text-slate-800"><?= htmlspecialchars($jk['kode_ruangan']) ?></span>
+                                    <span class="block text-[11px] text-slate-500"><?= htmlspecialchars($jk['nama_ruangan']) ?></span>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <?php if (!empty($jk['kode_matkul'])): ?>
+                                            <span class="text-[11px] font-bold text-[#8f0909] mr-1">[<?= htmlspecialchars($jk['kode_matkul']) ?>]</span>
+                                    <?php endif; ?>
+                                    <span class="font-bold text-slate-800"><?= htmlspecialchars($jk['nama_matkul']) ?></span>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                                        <?= htmlspecialchars($jk['kelas']) ?>
+                                    </span>
+                                </td>
+                                <td class="px-4 py-3 text-slate-600 font-medium">
+                                    <?= htmlspecialchars($jk['nama_dosen'] ?? '-') ?>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <form method="POST" class="inline-flex items-center gap-1">
+                                            <input type="hidden" name="aksi" value="ubah_status_jadwal">
+                                            <input type="hidden" name="id_jadwal" value="<?= $jk['id_jadwal'] ?>">
+                                            <select name="status_jadwal" onchange="this.form.submit()"
+                                                    class="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer focus:outline-none <?= $jk['status_jadwal'] === 'Aktif' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-300' ?>">
+                                                <option value="Aktif" <?= $jk['status_jadwal'] === 'Aktif' ? 'selected' : '' ?>>Aktif</option>
+                                                <option value="Nonaktif" <?= $jk['status_jadwal'] === 'Nonaktif' ? 'selected' : '' ?>>Nonaktif</option>
+                                            </select>
+                                        </form>
+
+                                        <form method="POST" onsubmit="return confirm('Hapus jadwal kelas <?= htmlspecialchars($jk['nama_matkul'] . ' - ' . $jk['kelas'], ENT_QUOTES) ?>?');">
+                                            <input type="hidden" name="aksi" value="hapus_jadwal_kelas">
+                                            <input type="hidden" name="id_jadwal" value="<?= $jk['id_jadwal'] ?>">
+                                            <button type="submit"
+                                                    class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-[#DC0808] text-[#DC0808] hover:text-white border border-rose-200 font-bold text-[11px] transition cursor-pointer">
+                                                Hapus
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
 <!-- TABEL MASTER RUANGAN -->
-<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mb-8">
+<div id="master-ruangan" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mb-8">
     <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
             <h3 class="font-extrabold text-slate-800 text-sm">Data Master Sarana Ruangan</h3>
@@ -389,7 +695,7 @@ include 'includes/header.php';
 </div>
 
 <!-- TABEL SELURUH UNIT FISIK BARANG -->
-<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+<div id="master-unit" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
     <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
             <h3 class="font-extrabold text-slate-800 text-sm">Seluruh Inventaris Unit Barang Fisik</h3>
@@ -441,6 +747,19 @@ function filterTabel(inputId, tableId) {
     rows.forEach(row => {
         const text = (row.innerText || '').toLowerCase();
         row.style.display = text.includes(q) ? '' : 'none';
+    });
+}
+
+function filterJadwalKelas() {
+    const q = (document.getElementById('cariJadwalKelas')?.value || '').toLowerCase();
+    const hariFilter = (document.getElementById('filterHariKelas')?.value || '').toLowerCase();
+    const rows = document.querySelectorAll('#tabelJadwalKelas tbody tr[data-hari]');
+    rows.forEach(row => {
+        const text = (row.innerText || '').toLowerCase();
+        const hariRow = (row.getAttribute('data-hari') || '').toLowerCase();
+        const cocokTeks = text.includes(q);
+        const cocokHari = !hariFilter || hariRow === hariFilter;
+        row.style.display = (cocokTeks && cocokHari) ? '' : 'none';
     });
 }
 </script>

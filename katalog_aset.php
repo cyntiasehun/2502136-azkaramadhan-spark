@@ -1,5 +1,8 @@
 <?php
 require_once 'includes/auth_check.php';
+date_default_timezone_set('Asia/Jakarta');
+$pdo->exec("SET time_zone = '+07:00'");
+
 $page_title = 'Katalog Ruangan & Barang';
 
 $keyword = trim($_GET['q'] ?? '');
@@ -8,7 +11,7 @@ $id_kategori = (int) ($_GET['kategori'] ?? 0);
 // 1. Ambil daftar ruangan beserta gedung, unit pemilik, fasilitas permanen, & status pemakaian saat ini
 $sqlRuangan = "
     SELECT r.*, g.nama_gedung, u.nama_unit,
-           GROUP_CONCAT(CONCAT(f.nama_fasilitas, ' (', dfr.jumlah, ' ', f.satuan, ' - ', dfr.kondisi, ')') SEPARATOR ', ') AS daftar_fasilitas,
+           GROUP_CONCAT(DISTINCT CONCAT(f.nama_fasilitas, ' (', dfr.jumlah, ' ', f.satuan, ' - ', dfr.kondisi, ')') SEPARATOR ', ') AS daftar_fasilitas,
            (
                SELECT COUNT(*)
                FROM detail_pinjam_ruangan dpr
@@ -16,7 +19,15 @@ $sqlRuangan = "
                WHERE dpr.id_ruangan = r.id_ruangan
                  AND p.status_peminjaman IN ('Disetujui', 'Sedang Berlangsung')
                  AND NOW() BETWEEN p.waktu_mulai AND p.waktu_selesai
-           ) AS sedang_dipakai
+           ) AS sedang_dipakai,
+           (
+               SELECT COUNT(*)
+               FROM jadwal_kuliah_tetap jkt
+               WHERE jkt.id_ruangan = r.id_ruangan
+                 AND jkt.status_jadwal = 'Aktif'
+                 AND jkt.hari = ELT(DAYOFWEEK(NOW()), 'Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu')
+                 AND CURTIME() BETWEEN jkt.jam_mulai AND jkt.jam_selesai
+           ) AS sedang_kelas
     FROM ruangan r
     JOIN gedung_lokasi g ON r.id_gedung = g.id_gedung
     JOIN unit_bagian u ON r.id_unit = u.id_unit
@@ -36,7 +47,19 @@ $stmtRuang->execute([
 ]);
 $daftar_ruangan = $stmtRuang->fetchAll();
 
-// 1b. Ambil jadwal peminjaman ruangan yang sedang berjalan atau akan datang
+// 1b. Ambil jadwal kelas tetap prodi per ruangan
+$stmtKelasTetap = $pdo->query("
+    SELECT id_ruangan, hari, jam_mulai, jam_selesai, kode_matkul, nama_matkul, kelas, nama_dosen
+    FROM jadwal_kuliah_tetap
+    WHERE status_jadwal = 'Aktif'
+    ORDER BY FIELD(hari, 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'), jam_mulai ASC
+");
+$kelas_per_ruangan = [];
+foreach ($stmtKelasTetap->fetchAll() as $kt) {
+    $kelas_per_ruangan[$kt['id_ruangan']][] = $kt;
+}
+
+// 1c. Ambil jadwal peminjaman insidental yang sedang berjalan atau akan datang
 $stmtJadwal = $pdo->query("
     SELECT dpr.id_ruangan, p.judul_kegiatan, p.waktu_mulai, p.waktu_selesai, p.status_peminjaman
     FROM detail_pinjam_ruangan dpr
@@ -116,7 +139,7 @@ include 'includes/header.php';
         </select>
 
         <button type="submit"
-            class="px-6 py-2.5 bg-[#DC0808] hover:bg-[#b50606] text-white text-sm font-semibold rounded-xl shadow-sm transition">
+            class="px-6 py-2.5 bg-[#DC0808] hover:bg-[#b50606] text-white text-sm font-semibold rounded-xl shadow-sm transition cursor-pointer">
             Cari Aset
         </button>
 
@@ -142,8 +165,8 @@ include 'includes/header.php';
             </div>
             <div>
                 <h3 class="font-bold text-slate-800 text-base">Daftar Sarana Ruangan &amp; Laboratorium</h3>
-                <p class="text-xs text-slate-500">Status pemakaian diperbarui otomatis berdasarkan jadwal aktif saat ini
-                </p>
+                <p class="text-xs text-slate-500">Ruangan hanya dapat dibooking di luar jam kelas tetap prodi dan jadwal
+                    terbooking</p>
             </div>
         </div>
 
@@ -162,7 +185,10 @@ include 'includes/header.php';
     <?php else: ?>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             <?php foreach ($daftar_ruangan as $r): ?>
-                <?php $list_jadwal = $jadwal_per_ruangan[$r['id_ruangan']] ?? []; ?>
+                <?php
+                $list_kelas = $kelas_per_ruangan[$r['id_ruangan']] ?? [];
+                $list_jadwal = $jadwal_per_ruangan[$r['id_ruangan']] ?? [];
+                ?>
                 <div
                     class="bg-white rounded-2xl border border-slate-200 hover:border-red-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between">
                     <div>
@@ -175,6 +201,11 @@ include 'includes/header.php';
                             <?php if ($r['status_ruangan'] !== 'Tersedia'): ?>
                                 <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">
                                     <?= htmlspecialchars($r['status_ruangan']) ?>
+                                </span>
+                            <?php elseif ((int) $r['sedang_kelas'] > 0): ?>
+                                <span
+                                    class="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-[#8f0909] border border-rose-200">
+                                    Sedang Ada Kelas
                                 </span>
                             <?php elseif ((int) $r['sedang_dipakai'] > 0): ?>
                                 <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
@@ -205,13 +236,41 @@ include 'includes/header.php';
                             <?= $r['daftar_fasilitas'] ? htmlspecialchars($r['daftar_fasilitas']) : '<span class="text-slate-400 italic">Standar ruang kelas</span>' ?>
                         </div>
 
+                        <!-- Info Jadwal Kelas Tetap Prodi -->
+                        <div class="pt-2.5 border-t border-slate-100">
+                            <span class="font-semibold text-slate-700 block mb-1.5">Jadwal Kelas Tetap Prodi:</span>
+                            <?php if (empty($list_kelas)): ?>
+                                <span class="text-[11px] text-slate-400 italic">Tidak ada jadwal kuliah rutin (bebas kelas).</span>
+                            <?php else: ?>
+                                <ul class="space-y-1.5">
+                                    <?php foreach ($list_kelas as $kl): ?>
+                                        <li class="px-2.5 py-2 rounded-xl bg-rose-50/70 border border-rose-200/80 text-[11px]">
+                                            <div class="flex items-center justify-between gap-1">
+                                                <span class="font-extrabold text-[#8f0909]">
+                                                    <?= htmlspecialchars($kl['hari']) ?>,
+                                                    <?= substr($kl['jam_mulai'], 0, 5) ?>–<?= substr($kl['jam_selesai'], 0, 5) ?>
+                                                </span>
+                                                <span
+                                                    class="px-2 py-0.5 rounded-full bg-white text-[#8f0909] border border-rose-200 font-bold text-[10px]">
+                                                    <?= htmlspecialchars($kl['kelas']) ?>
+                                                </span>
+                                            </div>
+                                            <p class="text-slate-700 font-semibold truncate mt-0.5">
+                                                <?= htmlspecialchars($kl['nama_matkul']) ?>
+                                            </p>
+                                        </li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            <?php endif; ?>
+                        </div>
+
                         <!-- Info Jadwal Terbooking / Antrean -->
-                        <div>
+                        <div class="pt-2.5 border-t border-slate-100">
                             <span class="font-semibold text-slate-700 block mb-1.5">Jadwal Terbooking / Antrean:</span>
                             <?php if (empty($list_jadwal)): ?>
                                 <div
                                     class="px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-100 text-[11px] font-medium text-emerald-700">
-                                    Kosong — siap dipesan kapan saja
+                                    Kosong — siap dipesan di luar jam kelas
                                 </div>
                             <?php else: ?>
                                 <ul class="space-y-1.5">
