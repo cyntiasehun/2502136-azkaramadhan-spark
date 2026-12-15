@@ -34,7 +34,7 @@ $stmtListNotif = $pdo->prepare("
     SELECT id_notifikasi, judul, pesan, kategori_notif, is_read, created_at
     FROM notifikasi
     WHERE id_pengguna = ?
-    ORDER BY created_at DESC
+    ORDER BY is_read ASC, created_at DESC
     LIMIT 5
 ");
 $stmtListNotif->execute([$id_user_login]);

@@ -76,14 +76,37 @@ $daftar_barang = $stmtBarang->fetchAll();
 include 'includes/header.php';
 ?>
 
-<!-- Filter & Pencarian -->
-<div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm mb-6">
+<!-- PANEL PENCARIAN & FILTER -->
+<div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm mb-7">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+        <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-[#DC0808]"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-600">Cari &amp; Filter Ketersediaan Aset
+            </h2>
+        </div>
+        <div class="flex items-center gap-3 text-xs font-semibold">
+            <a href="#daftar-ruangan" class="text-slate-500 hover:text-[#DC0808] transition">Ruangan
+                (<?= count($daftar_ruangan) ?>)</a>
+            <span class="text-slate-300">|</span>
+            <a href="#daftar-barang" class="text-slate-500 hover:text-[#DC0808] transition">Unit Barang
+                (<?= count($daftar_barang) ?>)</a>
+        </div>
+    </div>
+
     <form method="GET" class="flex flex-col sm:flex-row gap-3">
-        <input type="text" name="q" value="<?= htmlspecialchars($keyword) ?>"
-            placeholder="Cari nama ruangan, gedung, barang, atau kode inventaris..."
-            class="flex-1 px-4 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <div class="relative flex-1">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z" />
+            </svg>
+            <input type="text" name="q" value="<?= htmlspecialchars($keyword) ?>"
+                placeholder="Cari nama ruangan, gedung, nama barang, atau kode inventaris..."
+                class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#DC0808]/20 focus:border-[#DC0808] transition">
+        </div>
+
         <select name="kategori"
-            class="px-3.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            class="px-4 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]/20 focus:border-[#DC0808] transition">
             <option value="0">Semua Kategori Barang</option>
             <?php foreach ($daftar_kategori as $kat): ?>
                 <option value="<?= $kat['id_kategori_barang'] ?>" <?= $id_kategori === (int) $kat['id_kategori_barang'] ? 'selected' : '' ?>>
@@ -91,160 +114,212 @@ include 'includes/header.php';
                 </option>
             <?php endforeach; ?>
         </select>
+
         <button type="submit"
-            class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition">
-            Cari
+            class="px-6 py-2.5 bg-[#DC0808] hover:bg-[#b50606] text-white text-sm font-semibold rounded-xl shadow-sm transition">
+            Cari Aset
         </button>
+
         <?php if ($keyword !== '' || $id_kategori > 0): ?>
             <a href="katalog_aset.php"
-                class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-lg text-center">
+                class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-xl text-center transition">
                 Reset
             </a>
         <?php endif; ?>
     </form>
 </div>
 
-<!-- BAGIAN 1: DAFTAR RUANGAN -->
-<div class="mb-8">
-    <div class="flex justify-between items-center mb-3">
-        <h3 class="font-bold text-slate-800 text-base">Daftar Sarana Ruangan &amp; Laboratorium</h3>
+<!-- BAGIAN 1: DAFTAR SARANA RUANGAN & LABORATORIUM -->
+<div id="daftar-ruangan" class="mb-9 scroll-mt-6">
+    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+        <div class="flex items-center gap-3">
+            <div
+                class="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 text-[#DC0808] flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                </svg>
+            </div>
+            <div>
+                <h3 class="font-bold text-slate-800 text-base">Daftar Sarana Ruangan &amp; Laboratorium</h3>
+                <p class="text-xs text-slate-500">Status pemakaian diperbarui otomatis berdasarkan jadwal aktif saat ini
+                </p>
+            </div>
+        </div>
+
         <?php if (!isAdmin()): ?>
-            <a href="peminjaman.php" class="text-xs font-semibold text-indigo-600 hover:underline">+ Ajukan Reservasi
-                Ruangan &rarr;</a>
+            <a href="peminjaman.php"
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#EB4B28] hover:bg-[#d63e1c] text-white text-xs font-semibold shadow-sm transition">
+                <span>+ Ajukan Reservasi Ruangan</span>
+            </a>
         <?php endif; ?>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <?php foreach ($daftar_ruangan as $r): ?>
-            <?php $list_jadwal = $jadwal_per_ruangan[$r['id_ruangan']] ?? []; ?>
-            <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
-                <div>
-                    <div class="flex justify-between items-start gap-2 mb-2">
-                        <span class="text-xs font-bold px-2.5 py-1 rounded bg-slate-100 text-slate-700">
-                            <?= htmlspecialchars($r['kode_ruangan']) ?>
-                        </span>
-
-                        <?php if ($r['status_ruangan'] !== 'Tersedia'): ?>
-                            <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">
-                                <?= htmlspecialchars($r['status_ruangan']) ?>
-                            </span>
-                        <?php elseif ((int) $r['sedang_dipakai'] > 0): ?>
-                            <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">
-                                Sedang Digunakan
-                            </span>
-                        <?php else: ?>
-                            <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700">
-                                Tersedia
-                            </span>
-                        <?php endif; ?>
-                    </div>
-                    <h4 class="font-bold text-slate-800 text-sm"><?= htmlspecialchars($r['nama_ruangan']) ?></h4>
-                    <p class="text-xs text-slate-500 mt-0.5">
-                        <?= htmlspecialchars($r['nama_gedung']) ?> &bull; Lantai <?= $r['lantai'] ?> &bull; Kapasitas
-                        <?= $r['kapasitas'] ?> org
-                    </p>
-                    <p class="text-[11px] text-indigo-600 font-medium mt-1">Pengelola:
-                        <?= htmlspecialchars($r['nama_unit']) ?>
-                    </p>
-                </div>
-
-                <div class="mt-4 pt-3 border-t border-slate-100 space-y-3 text-xs text-slate-600">
+    <?php if (empty($daftar_ruangan)): ?>
+        <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-400">
+            Tidak ada ruangan yang cocok dengan kata kunci pencarian.
+        </div>
+    <?php else: ?>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <?php foreach ($daftar_ruangan as $r): ?>
+                <?php $list_jadwal = $jadwal_per_ruangan[$r['id_ruangan']] ?? []; ?>
+                <div
+                    class="bg-white rounded-2xl border border-slate-200 hover:border-red-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between">
                     <div>
-                        <span class="font-semibold text-slate-700 block mb-0.5">Fasilitas Permanen:</span>
-                        <?= $r['daftar_fasilitas'] ? htmlspecialchars($r['daftar_fasilitas']) : '<span class="text-slate-400 italic">Standar ruang kelas</span>' ?>
+                        <div class="flex justify-between items-start gap-2 mb-3">
+                            <span
+                                class="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-rose-50 text-[#8f0909] border border-rose-200/80 tracking-wide">
+                                <?= htmlspecialchars($r['kode_ruangan']) ?>
+                            </span>
+
+                            <?php if ($r['status_ruangan'] !== 'Tersedia'): ?>
+                                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">
+                                    <?= htmlspecialchars($r['status_ruangan']) ?>
+                                </span>
+                            <?php elseif ((int) $r['sedang_dipakai'] > 0): ?>
+                                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+                                    Sedang Digunakan
+                                </span>
+                            <?php else: ?>
+                                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700">
+                                    Tersedia
+                                </span>
+                            <?php endif; ?>
+                        </div>
+
+                        <h4 class="font-bold text-slate-800 text-[15px] leading-snug">
+                            <?= htmlspecialchars($r['nama_ruangan']) ?>
+                        </h4>
+                        <p class="text-xs text-slate-500 mt-1">
+                            <?= htmlspecialchars($r['nama_gedung']) ?> &bull; Lantai <?= $r['lantai'] ?> &bull; Kapasitas
+                            <?= $r['kapasitas'] ?> org
+                        </p>
+                        <p class="text-[11px] text-[#DC0808] font-semibold mt-1.5">
+                            Pengelola: <?= htmlspecialchars($r['nama_unit']) ?>
+                        </p>
                     </div>
 
-                    <!-- Info Jadwal Terbooking / Antrean -->
-                    <div class="pt-2.5 border-t border-slate-100">
-                        <span class="font-semibold text-slate-700 block mb-1">Jadwal Terbooking / Antrean:</span>
-                        <?php if (empty($list_jadwal)): ?>
-                            <span class="text-[11px] text-emerald-600 italic">Kosong — siap dipesan kapan saja</span>
-                        <?php else: ?>
-                            <ul class="space-y-1.5">
-                                <?php foreach (array_slice($list_jadwal, 0, 3) as $jw): ?>
-                                    <?php
-                                    $mulai = date('d M H:i', strtotime($jw['waktu_mulai']));
-                                    $selesai = (date('Y-m-d', strtotime($jw['waktu_mulai'])) === date('Y-m-d', strtotime($jw['waktu_selesai'])))
-                                        ? date('H:i', strtotime($jw['waktu_selesai']))
-                                        : date('d M H:i', strtotime($jw['waktu_selesai']));
-                                    $is_disetujui = in_array($jw['status_peminjaman'], ['Disetujui', 'Sedang Berlangsung'], true);
-                                    ?>
-                                    <li class="p-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
-                                        <div class="flex items-center justify-between gap-1">
-                                            <span class="font-bold text-slate-700"><?= $mulai ?>–<?= $selesai ?></span>
-                                            <span
-                                                class="px-1.5 py-0.5 rounded text-[10px] font-semibold <?= $is_disetujui ? 'bg-indigo-100 text-indigo-700' : 'bg-amber-100 text-amber-700' ?>">
-                                                <?= htmlspecialchars($jw['status_peminjaman']) ?>
-                                            </span>
-                                        </div>
-                                        <p class="text-slate-500 truncate mt-0.5"><?= htmlspecialchars($jw['judul_kegiatan']) ?></p>
-                                    </li>
-                                <?php endforeach; ?>
-                            </ul>
-                            <?php if (count($list_jadwal) > 3): ?>
-                                <p class="text-[11px] text-slate-400 mt-1">+<?= count($list_jadwal) - 3 ?> jadwal lainnya</p>
+                    <div class="mt-4 pt-3.5 border-t border-slate-100 space-y-3 text-xs text-slate-600">
+                        <div class="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                            <span class="font-semibold text-slate-700 block mb-0.5">Fasilitas Permanen:</span>
+                            <?= $r['daftar_fasilitas'] ? htmlspecialchars($r['daftar_fasilitas']) : '<span class="text-slate-400 italic">Standar ruang kelas</span>' ?>
+                        </div>
+
+                        <!-- Info Jadwal Terbooking / Antrean -->
+                        <div>
+                            <span class="font-semibold text-slate-700 block mb-1.5">Jadwal Terbooking / Antrean:</span>
+                            <?php if (empty($list_jadwal)): ?>
+                                <div
+                                    class="px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-100 text-[11px] font-medium text-emerald-700">
+                                    Kosong — siap dipesan kapan saja
+                                </div>
+                            <?php else: ?>
+                                <ul class="space-y-1.5">
+                                    <?php foreach (array_slice($list_jadwal, 0, 3) as $jw): ?>
+                                        <?php
+                                        $mulai = date('d M H:i', strtotime($jw['waktu_mulai']));
+                                        $selesai = (date('Y-m-d', strtotime($jw['waktu_mulai'])) === date('Y-m-d', strtotime($jw['waktu_selesai'])))
+                                            ? date('H:i', strtotime($jw['waktu_selesai']))
+                                            : date('d M H:i', strtotime($jw['waktu_selesai']));
+                                        $is_disetujui = in_array($jw['status_peminjaman'], ['Disetujui', 'Sedang Berlangsung'], true);
+                                        ?>
+                                        <li class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px]">
+                                            <div class="flex items-center justify-between gap-1">
+                                                <span class="font-bold text-slate-700"><?= $mulai ?>–<?= $selesai ?></span>
+                                                <span
+                                                    class="px-2 py-0.5 rounded-full text-[10px] font-semibold <?= $is_disetujui ? 'bg-rose-100 text-[#8f0909]' : 'bg-amber-100 text-amber-800' ?>">
+                                                    <?= htmlspecialchars($jw['status_peminjaman']) ?>
+                                                </span>
+                                            </div>
+                                            <p class="text-slate-500 truncate mt-0.5"><?= htmlspecialchars($jw['judul_kegiatan']) ?></p>
+                                        </li>
+                                    <?php endforeach; ?>
+                                </ul>
+                                <?php if (count($list_jadwal) > 3): ?>
+                                    <p class="text-[11px] text-slate-400 mt-1.5">+<?= count($list_jadwal) - 3 ?> jadwal lainnya</p>
+                                <?php endif; ?>
                             <?php endif; ?>
-                        <?php endif; ?>
+                        </div>
                     </div>
                 </div>
-            </div>
-        <?php endforeach; ?>
-    </div>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
 </div>
 
 <!-- BAGIAN 2: KATALOG UNIT BARANG (DARI VIEW v_katalog_aset_tersedia) -->
-<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-    <div class="px-5 py-4 border-b border-slate-200 flex justify-between items-center">
-        <div>
-            <h3 class="font-bold text-slate-800 text-base">Unit Barang Inventaris Siap Pinjam</h3>
-            <p class="text-xs text-slate-500">Menampilkan unit fisik berstatus Tersedia dan kondisi Baik</p>
+<div id="daftar-barang" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden scroll-mt-6">
+    <div
+        class="px-6 py-4 border-b border-slate-200 flex flex-wrap gap-3 justify-between items-center bg-gradient-to-r from-white to-rose-50/40">
+        <div class="flex items-center gap-3">
+            <div
+                class="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 text-[#DC0808] flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                </svg>
+            </div>
+            <div>
+                <h3 class="font-bold text-slate-800 text-base">Unit Barang Inventaris Siap Pinjam</h3>
+                <p class="text-xs text-slate-500">Menampilkan unit fisik berstatus Tersedia dan kondisi Baik</p>
+            </div>
         </div>
-        <span
-            class="text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1 rounded-full">
+
+        <span class="text-xs font-bold bg-rose-50 text-[#8f0909] border border-rose-200 px-3.5 py-1.5 rounded-full">
             <?= count($daftar_barang) ?> Unit Tersedia
         </span>
     </div>
 
     <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
-            <thead class="bg-slate-50 text-slate-500 uppercase">
+            <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] border-b border-slate-200">
                 <tr>
-                    <th class="px-4 py-3">Kode Inventaris</th>
-                    <th class="px-4 py-3">Nama Barang &amp; Merk</th>
-                    <th class="px-4 py-3">Kategori</th>
-                    <th class="px-4 py-3">Lokasi Simpan</th>
-                    <th class="px-4 py-3">Batas Pinjam</th>
-                    <th class="px-4 py-3">Akses Mahasiswa</th>
+                    <th class="px-5 py-3.5">Kode Inventaris</th>
+                    <th class="px-5 py-3.5">Nama Barang &amp; Merk</th>
+                    <th class="px-5 py-3.5">Kategori</th>
+                    <th class="px-5 py-3.5">Lokasi Simpan</th>
+                    <th class="px-5 py-3.5">Batas Pinjam</th>
+                    <th class="px-5 py-3.5">Akses Mahasiswa</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
                 <?php if (empty($daftar_barang)): ?>
                     <tr>
-                        <td colspan="6" class="px-4 py-6 text-center text-slate-400">Tidak ada unit barang tersedia yang
-                            sesuai pencarian.</td>
+                        <td colspan="6" class="px-5 py-8 text-center text-slate-400">
+                            Tidak ada unit barang tersedia yang sesuai pencarian.
+                        </td>
                     </tr>
                 <?php else: ?>
                     <?php foreach ($daftar_barang as $b): ?>
-                        <tr class="hover:bg-slate-50">
-                            <td class="px-4 py-3 font-bold text-slate-700"><?= htmlspecialchars($b['kode_inventaris']) ?></td>
-                            <td class="px-4 py-3">
+                        <tr class="hover:bg-rose-50/40 transition">
+                            <td class="px-5 py-3.5">
+                                <span class="inline-block px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">
+                                    <?= htmlspecialchars($b['kode_inventaris']) ?>
+                                </span>
+                            </td>
+                            <td class="px-5 py-3.5">
                                 <p class="font-semibold text-slate-800"><?= htmlspecialchars($b['nama_barang']) ?></p>
-                                <p class="text-slate-400"><?= htmlspecialchars($b['merk_tipe'] ?? '-') ?> (SN:
-                                    <?= htmlspecialchars($b['nomor_seri'] ?? '-') ?>)
+                                <p class="text-slate-400 mt-0.5"><?= htmlspecialchars($b['merk_tipe'] ?? '-') ?> &bull; SN:
+                                    <?= htmlspecialchars($b['nomor_seri'] ?? '-') ?>
                                 </p>
                             </td>
-                            <td class="px-4 py-3 text-slate-600"><?= htmlspecialchars($b['nama_kategori']) ?></td>
-                            <td class="px-4 py-3 text-slate-600">
+                            <td class="px-5 py-3.5">
+                                <span class="px-2.5 py-1 rounded-md bg-slate-100/80 text-slate-600 font-medium">
+                                    <?= htmlspecialchars($b['nama_kategori']) ?>
+                                </span>
+                            </td>
+                            <td class="px-5 py-3.5 text-slate-700 font-medium">
                                 <?= htmlspecialchars($b['nama_ruangan'] ?? 'Gudang Utama') ?>
                                 <span
-                                    class="block text-[11px] text-slate-400"><?= htmlspecialchars($b['unit_pemilik']) ?></span>
+                                    class="block text-[11px] text-slate-400 font-normal mt-0.5"><?= htmlspecialchars($b['unit_pemilik']) ?></span>
                             </td>
-                            <td class="px-4 py-3 font-medium text-slate-700">Maks. <?= $b['maks_hari_pinjam'] ?> hari</td>
-                            <td class="px-4 py-3">
+                            <td class="px-5 py-3.5 font-semibold text-slate-700">Maks. <?= $b['maks_hari_pinjam'] ?> hari</td>
+                            <td class="px-5 py-3.5">
                                 <?php if ($b['boleh_dipinjam_mahasiswa']): ?>
-                                    <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">Boleh</span>
+                                    <span
+                                        class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-semibold">Boleh</span>
                                 <?php else: ?>
-                                    <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Khusus
+                                    <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-semibold">Khusus
                                         Dosen</span>
                                 <?php endif; ?>
                             </td>

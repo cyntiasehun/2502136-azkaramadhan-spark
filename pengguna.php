@@ -16,13 +16,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $email_kampus = trim($_POST['email_kampus'] ?? '');
             $no_hp = trim($_POST['no_hp'] ?? '');
             $username = strtolower(trim($_POST['username'] ?? ''));
-            $password = $_POST['password'] ?? '';
+            $password_form = trim($_POST['password'] ?? '');
             $roles_dipilih = $_POST['roles'] ?? [];
+
+            // Jika kolom kata sandi dikosongkan, otomatis pakai 2 digit awal + 3 digit akhir NIM/NIP
+            $sandi_awal = $password_form !== ''
+                ? $password_form
+                : (substr($nim_nip, 0, 2) . substr($nim_nip, -3));
 
             if (empty($roles_dipilih)) {
                 $pesan_error = 'Pilih minimal satu peran (role) untuk pengguna baru.';
-            } elseif (strlen($password) < 6) {
-                $pesan_error = 'Kata sandi minimal 6 karakter.';
+            } elseif (strlen($nim_nip) < 5) {
+                $pesan_error = 'NIM/NIP minimal terdiri dari 5 digit.';
+            } elseif (strlen($sandi_awal) < 5) {
+                $pesan_error = 'Kata sandi minimal 5 karakter.';
             } else {
                 $pdo->beginTransaction();
 
@@ -35,18 +42,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $nama_lengkap,
                     $email_kampus,
                     $username,
-                    password_hash($password, PASSWORD_DEFAULT),
+                    password_hash($sandi_awal, PASSWORD_DEFAULT),
                     $no_hp !== '' ? $no_hp : null
                 ]);
                 $id_baru = (int) $pdo->lastInsertId();
 
-                $stmtRole = $pdo->prepare("INSERT INTO pengguna_role (id_pengguna, id_role, tanggal_ditetapkan) VALUES (?, ?, CURDATE())");
+                $stmtRole = $pdo->prepare("
+                    INSERT INTO pengguna_role (id_pengguna, id_role, tanggal_ditetapkan)
+                    VALUES (?, ?, CURDATE())
+                ");
                 foreach ($roles_dipilih as $id_r) {
                     $stmtRole->execute([$id_baru, (int) $id_r]);
                 }
 
                 $pdo->commit();
-                $pesan_sukses = "Akun baru <strong>" . htmlspecialchars($username) . "</strong> berhasil dibuat beserta pembagian role RBAC-nya.";
+                $pesan_sukses = "Akun baru <strong>" . htmlspecialchars($username) . "</strong> berhasil dibuat dengan kata sandi awal: <code class='bg-emerald-100 px-1.5 py-0.5 rounded font-bold'>" . htmlspecialchars($sandi_awal) . "</code>.";
             }
         } elseif ($aksi === 'ubah_status_akun') {
             $id_target = (int) $_POST['id_pengguna'];
@@ -63,8 +73,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $id_target = (int) $_POST['id_pengguna'];
             $password_baru = $_POST['password_baru'] ?? '';
 
-            if (strlen($password_baru) < 6) {
-                $pesan_error = 'Kata sandi baru minimal 6 karakter.';
+            if (strlen($password_baru) < 5) {
+                $pesan_error = 'Kata sandi baru minimal 5 karakter.';
             } else {
                 $stmt = $pdo->prepare("UPDATE pengguna SET password_hash = ? WHERE id_pengguna = ?");
                 $stmt->execute([password_hash($password_baru, PASSWORD_DEFAULT), $id_target]);
@@ -117,15 +127,15 @@ include 'includes/header.php';
 <!-- FORM TAMBAH AKUN BARU (ADMIN / USER) -->
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-8">
     <h3 class="font-bold text-slate-800 text-base mb-1">Tambah Akun Pengguna / Petugas Baru</h3>
-    <p class="text-xs text-slate-500 mb-4">Mendukung pemberian lebih dari satu peran (multi-role RBAC), misalnya Dosen
-        yang sekaligus menjabat sebagai Kepala Lab.</p>
+    <p class="text-xs text-slate-500 mb-4">Mendukung multi-role RBAC. Kosongkan kata sandi awal untuk memakai pola
+        otomatis (2 digit awal + 3 digit akhir NIM/NIP).</p>
 
     <form method="POST" class="space-y-4 text-xs">
         <input type="hidden" name="aksi" value="tambah_pengguna">
         <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div>
                 <label class="block font-semibold text-slate-700 mb-1">NIM / NIP *</label>
-                <input type="text" name="nim_nip" required placeholder="198801012015041001"
+                <input type="text" name="nim_nip" required minlength="5" placeholder="198801012015041001"
                     class="w-full px-3 py-2 rounded-lg border border-slate-300">
             </div>
             <div>
@@ -152,8 +162,8 @@ include 'includes/header.php';
                     class="w-full px-3 py-2 rounded-lg border border-slate-300">
             </div>
             <div>
-                <label class="block font-semibold text-slate-700 mb-1">Kata Sandi Awal *</label>
-                <input type="password" name="password" required minlength="6" placeholder="Minimal 6 karakter"
+                <label class="block font-semibold text-slate-700 mb-1">Kata Sandi Awal (Opsional)</label>
+                <input type="text" name="password" minlength="5" placeholder="Otomatis: 2 awal + 3 akhir NIM/NIP"
                     class="w-full px-3 py-2 rounded-lg border border-slate-300">
             </div>
             <div>
@@ -236,8 +246,8 @@ include 'includes/header.php';
                             <form method="POST" class="flex items-center gap-1.5">
                                 <input type="hidden" name="aksi" value="reset_password">
                                 <input type="hidden" name="id_pengguna" value="<?= $pg['id_pengguna'] ?>">
-                                <input type="password" name="password_baru" required minlength="6"
-                                    placeholder="Sandi baru..."
+                                <input type="password" name="password_baru" required minlength="5"
+                                    placeholder="Min. 5 karakter"
                                     class="w-28 px-2 py-1 rounded border border-slate-300 text-xs">
                                 <button type="submit"
                                     class="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded font-semibold">
