@@ -214,21 +214,21 @@ include 'includes/header.php';
 
 <!-- NOTIFIKASI UMPAN BALIK -->
 <?php if ($pesan_sukses): ?>
-        <div class="mb-5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-3 shadow-xs">
-            <svg class="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-            <div><?= $pesan_sukses ?></div>
-        </div>
+                <div class="mb-5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-3 shadow-xs">
+                    <svg class="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <div><?= $pesan_sukses ?></div>
+                </div>
 <?php endif; ?>
 
 <?php if ($pesan_error): ?>
-        <div class="mb-5 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-start gap-3 shadow-xs">
-            <svg class="w-5 h-5 text-[#DC0808] flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-            <div><?= htmlspecialchars($pesan_error) ?></div>
-        </div>
+                <div class="mb-5 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-start gap-3 shadow-xs">
+                    <svg class="w-5 h-5 text-[#DC0808] flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <div><?= htmlspecialchars($pesan_error) ?></div>
+                </div>
 <?php endif; ?>
 
 <!-- HERO HEADER MASTER SARPRAS -->
@@ -289,7 +289,7 @@ include 'includes/header.php';
                     <label class="block font-bold text-slate-700 mb-1">Gedung Lokasi</label>
                     <select name="id_gedung" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                         <?php foreach ($gedung_list as $g): ?>
-                                <option value="<?= $g['id_gedung'] ?>"><?= htmlspecialchars($g['kode_gedung'] . ' - ' . $g['nama_gedung']) ?></option>
+                                        <option value="<?= $g['id_gedung'] ?>"><?= htmlspecialchars($g['kode_gedung'] . ' - ' . $g['nama_gedung']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -297,7 +297,7 @@ include 'includes/header.php';
                     <label class="block font-bold text-slate-700 mb-1">Unit Pengelola</label>
                     <select name="id_unit" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                         <?php foreach ($unit_list as $u): ?>
-                                <option value="<?= $u['id_unit'] ?>"><?= htmlspecialchars($u['nama_unit']) ?></option>
+                                        <option value="<?= $u['id_unit'] ?>"><?= htmlspecialchars($u['nama_unit']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -343,7 +343,7 @@ include 'includes/header.php';
                     <label class="block font-bold text-slate-700 mb-1">Kategori Barang</label>
                     <select name="id_kategori_barang" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                         <?php foreach ($kategori_list as $kb): ?>
-                                <option value="<?= $kb['id_kategori_barang'] ?>"><?= htmlspecialchars($kb['nama_kategori']) ?></option>
+                                        <option value="<?= $kb['id_kategori_barang'] ?>"><?= htmlspecialchars($kb['nama_kategori']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -394,7 +394,7 @@ include 'includes/header.php';
                     <label class="block font-bold text-slate-700 mb-1">Jenis Barang (Katalog)</label>
                     <select name="id_barang" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                         <?php foreach ($katalog_list as $kt): ?>
-                                <option value="<?= $kt['id_barang'] ?>"><?= htmlspecialchars($kt['nama_barang'] . ' (' . $kt['kode_katalog'] . ')') ?></option>
+                                        <option value="<?= $kt['id_barang'] ?>"><?= htmlspecialchars($kt['nama_barang'] . ' (' . $kt['kode_katalog'] . ')') ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -420,7 +420,7 @@ include 'includes/header.php';
                         <label class="block font-bold text-slate-700 mb-1">Unit Pemilik</label>
                         <select name="id_unit" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                             <?php foreach ($unit_list as $u): ?>
-                                    <option value="<?= $u['id_unit'] ?>"><?= htmlspecialchars($u['kode_unit']) ?></option>
+                                            <option value="<?= $u['id_unit'] ?>"><?= htmlspecialchars($u['kode_unit']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -429,7 +429,7 @@ include 'includes/header.php';
                         <select name="id_ruangan" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                             <option value="0">-- Gudang --</option>
                             <?php foreach ($ruangan_data as $rd): ?>
-                                    <option value="<?= $rd['id_ruangan'] ?>"><?= htmlspecialchars($rd['kode_ruangan']) ?></option>
+                                            <option value="<?= $rd['id_ruangan'] ?>"><?= htmlspecialchars($rd['kode_ruangan']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -473,9 +473,9 @@ include 'includes/header.php';
                     <select name="id_ruangan" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                         <option value="">-- Pilih Ruangan --</option>
                         <?php foreach ($ruangan_data as $r): ?>
-                                <option value="<?= $r['id_ruangan'] ?>">
-                                    <?= htmlspecialchars($r['kode_ruangan'] . ' — ' . $r['nama_ruangan']) ?>
-                                </option>
+                                        <option value="<?= $r['id_ruangan'] ?>">
+                                            <?= htmlspecialchars($r['kode_ruangan'] . ' — ' . $r['nama_ruangan']) ?>
+                                        </option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -484,7 +484,7 @@ include 'includes/header.php';
                     <label class="block font-bold text-slate-700 mb-1">Hari Kuliah *</label>
                     <select name="hari" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                         <?php foreach (['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as $hr): ?>
-                                <option value="<?= $hr ?>"><?= $hr ?></option>
+                                        <option value="<?= $hr ?>"><?= $hr ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -528,7 +528,7 @@ include 'includes/header.php';
                            class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                     <datalist id="daftarDosen">
                         <?php foreach ($dosen_list as $dsn): ?>
-                                <option value="<?= htmlspecialchars($dsn) ?>">
+                                        <option value="<?= htmlspecialchars($dsn) ?>">
                         <?php endforeach; ?>
                     </datalist>
                 </div>
@@ -551,7 +551,7 @@ include 'includes/header.php';
                     class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
                 <option value="">Semua Hari</option>
                 <?php foreach (['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as $hr): ?>
-                        <option value="<?= $hr ?>"><?= $hr ?></option>
+                                <option value="<?= $hr ?>"><?= $hr ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
@@ -574,64 +574,64 @@ include 'includes/header.php';
             </thead>
             <tbody class="divide-y divide-slate-100">
                 <?php if (empty($jadwal_kelas_data)): ?>
-                        <tr>
-                            <td colspan="6" class="px-4 py-6 text-center text-slate-400 italic">
-                                Belum ada jadwal kelas tetap prodi yang terdaftar.
-                            </td>
-                        </tr>
+                                <tr>
+                                    <td colspan="6" class="px-4 py-6 text-center text-slate-400 italic">
+                                        Belum ada jadwal kelas tetap prodi yang terdaftar.
+                                    </td>
+                                </tr>
                 <?php else: ?>
-                        <?php foreach ($jadwal_kelas_data as $jk): ?>
-                            <tr data-hari="<?= htmlspecialchars($jk['hari']) ?>" class="hover:bg-red-50/30 transition <?= $jk['status_jadwal'] === 'Nonaktif' ? 'opacity-60 bg-slate-50/50' : '' ?>">
-                                <td class="px-4 py-3 whitespace-nowrap">
-                                    <span class="inline-block px-2.5 py-0.5 rounded-md bg-red-50 text-[#8f0909] font-extrabold border border-red-200 mr-1.5">
-                                        <?= htmlspecialchars($jk['hari']) ?>
-                                    </span>
-                                    <span class="font-bold text-slate-700">
-                                        <?= substr($jk['jam_mulai'], 0, 5) ?> &ndash; <?= substr($jk['jam_selesai'], 0, 5) ?>
-                                    </span>
-                                </td>
-                                <td class="px-4 py-3">
-                                    <span class="font-extrabold text-slate-800"><?= htmlspecialchars($jk['kode_ruangan']) ?></span>
-                                    <span class="block text-[11px] text-slate-500"><?= htmlspecialchars($jk['nama_ruangan']) ?></span>
-                                </td>
-                                <td class="px-4 py-3">
-                                    <?php if (!empty($jk['kode_matkul'])): ?>
-                                            <span class="text-[11px] font-bold text-[#8f0909] mr-1">[<?= htmlspecialchars($jk['kode_matkul']) ?>]</span>
-                                    <?php endif; ?>
-                                    <span class="font-bold text-slate-800"><?= htmlspecialchars($jk['nama_matkul']) ?></span>
-                                </td>
-                                <td class="px-4 py-3">
-                                    <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">
-                                        <?= htmlspecialchars($jk['kelas']) ?>
-                                    </span>
-                                </td>
-                                <td class="px-4 py-3 text-slate-600 font-medium">
-                                    <?= htmlspecialchars($jk['nama_dosen'] ?? '-') ?>
-                                </td>
-                                <td class="px-4 py-3">
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                        <form method="POST" class="inline-flex items-center gap-1">
-                                            <input type="hidden" name="aksi" value="ubah_status_jadwal">
-                                            <input type="hidden" name="id_jadwal" value="<?= $jk['id_jadwal'] ?>">
-                                            <select name="status_jadwal" onchange="this.form.submit()"
-                                                    class="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer focus:outline-none <?= $jk['status_jadwal'] === 'Aktif' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-300' ?>">
-                                                <option value="Aktif" <?= $jk['status_jadwal'] === 'Aktif' ? 'selected' : '' ?>>Aktif</option>
-                                                <option value="Nonaktif" <?= $jk['status_jadwal'] === 'Nonaktif' ? 'selected' : '' ?>>Nonaktif</option>
-                                            </select>
-                                        </form>
+                                <?php foreach ($jadwal_kelas_data as $jk): ?>
+                                            <tr data-hari="<?= htmlspecialchars($jk['hari']) ?>" class="hover:bg-red-50/30 transition <?= $jk['status_jadwal'] === 'Nonaktif' ? 'opacity-60 bg-slate-50/50' : '' ?>">
+                                                <td class="px-4 py-3 whitespace-nowrap">
+                                                    <span class="inline-block px-2.5 py-0.5 rounded-md bg-red-50 text-[#8f0909] font-extrabold border border-red-200 mr-1.5">
+                                                        <?= htmlspecialchars($jk['hari']) ?>
+                                                    </span>
+                                                    <span class="font-bold text-slate-700">
+                                                        <?= substr($jk['jam_mulai'], 0, 5) ?> &ndash; <?= substr($jk['jam_selesai'], 0, 5) ?>
+                                                    </span>
+                                                </td>
+                                                <td class="px-4 py-3">
+                                                    <span class="font-extrabold text-slate-800"><?= htmlspecialchars($jk['kode_ruangan']) ?></span>
+                                                    <span class="block text-[11px] text-slate-500"><?= htmlspecialchars($jk['nama_ruangan']) ?></span>
+                                                </td>
+                                                <td class="px-4 py-3">
+                                                    <?php if (!empty($jk['kode_matkul'])): ?>
+                                                                    <span class="text-[11px] font-bold text-[#8f0909] mr-1">[<?= htmlspecialchars($jk['kode_matkul']) ?>]</span>
+                                                    <?php endif; ?>
+                                                    <span class="font-bold text-slate-800"><?= htmlspecialchars($jk['nama_matkul']) ?></span>
+                                                </td>
+                                                <td class="px-4 py-3">
+                                                    <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                                                        <?= htmlspecialchars($jk['kelas']) ?>
+                                                    </span>
+                                                </td>
+                                                <td class="px-4 py-3 text-slate-600 font-medium">
+                                                    <?= htmlspecialchars($jk['nama_dosen'] ?? '-') ?>
+                                                </td>
+                                                <td class="px-4 py-3">
+                                                    <div class="flex flex-wrap items-center gap-1.5">
+                                                        <form method="POST" class="inline-flex items-center gap-1">
+                                                            <input type="hidden" name="aksi" value="ubah_status_jadwal">
+                                                            <input type="hidden" name="id_jadwal" value="<?= $jk['id_jadwal'] ?>">
+                                                            <select name="status_jadwal" onchange="this.form.submit()"
+                                                                    class="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer focus:outline-none <?= $jk['status_jadwal'] === 'Aktif' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-300' ?>">
+                                                                <option value="Aktif" <?= $jk['status_jadwal'] === 'Aktif' ? 'selected' : '' ?>>Aktif</option>
+                                                                <option value="Nonaktif" <?= $jk['status_jadwal'] === 'Nonaktif' ? 'selected' : '' ?>>Nonaktif</option>
+                                                            </select>
+                                                        </form>
 
-                                        <form method="POST" onsubmit="return confirm('Hapus jadwal kelas <?= htmlspecialchars($jk['nama_matkul'] . ' - ' . $jk['kelas'], ENT_QUOTES) ?>?');">
-                                            <input type="hidden" name="aksi" value="hapus_jadwal_kelas">
-                                            <input type="hidden" name="id_jadwal" value="<?= $jk['id_jadwal'] ?>">
-                                            <button type="submit"
-                                                    class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-[#DC0808] text-[#DC0808] hover:text-white border border-rose-200 font-bold text-[11px] transition cursor-pointer">
-                                                Hapus
-                                            </button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
+                                                        <form method="POST" onsubmit="return confirm('Hapus jadwal kelas <?= htmlspecialchars($jk['nama_matkul'] . ' - ' . $jk['kelas'], ENT_QUOTES) ?>?');">
+                                                            <input type="hidden" name="aksi" value="hapus_jadwal_kelas">
+                                                            <input type="hidden" name="id_jadwal" value="<?= $jk['id_jadwal'] ?>">
+                                                            <button type="submit"
+                                                                    class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-[#DC0808] text-[#DC0808] hover:text-white border border-rose-200 font-bold text-[11px] transition cursor-pointer">
+                                                                Hapus
+                                                            </button>
+                                                        </form>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                <?php endforeach; ?>
                 <?php endif; ?>
             </tbody>
         </table>
@@ -663,31 +663,31 @@ include 'includes/header.php';
             </thead>
             <tbody class="divide-y divide-slate-100">
                 <?php foreach ($ruangan_data as $r): ?>
-                    <tr class="hover:bg-red-50/30 transition">
-                        <td class="px-4 py-3">
-                            <span class="px-2 py-1 rounded-lg bg-red-50 text-[#8f0909] font-extrabold border border-red-200">
-                                <?= htmlspecialchars($r['kode_ruangan']) ?>
-                            </span>
-                        </td>
-                        <td class="px-4 py-3 font-bold text-slate-800"><?= htmlspecialchars($r['nama_ruangan']) ?></td>
-                        <td class="px-4 py-3 text-slate-600"><?= htmlspecialchars($r['nama_gedung']) ?> (Lt. <?= $r['lantai'] ?>)</td>
-                        <td class="px-4 py-3 text-slate-600"><?= htmlspecialchars($r['nama_unit']) ?></td>
-                        <td class="px-4 py-3 font-medium text-slate-700"><?= $r['kapasitas'] ?> Orang</td>
-                        <td class="px-4 py-3">
-                            <form method="POST" class="flex items-center gap-2">
-                                <input type="hidden" name="aksi" value="ubah_status_ruangan">
-                                <input type="hidden" name="id_ruangan" value="<?= $r['id_ruangan'] ?>">
-                                <select name="status_ruangan" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
-                                    <?php foreach (['Tersedia', 'Renovasi', 'Nonaktif'] as $st): ?>
-                                            <option value="<?= $st ?>" <?= $r['status_ruangan'] === $st ? 'selected' : '' ?>><?= $st ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                                <button type="submit" class="px-3 py-1.5 bg-[#8f0909] hover:bg-[#DC0808] text-white rounded-lg font-bold transition cursor-pointer">
-                                    Simpan
-                                </button>
-                            </form>
-                        </td>
-                    </tr>
+                            <tr class="hover:bg-red-50/30 transition">
+                                <td class="px-4 py-3">
+                                    <span class="px-2 py-1 rounded-lg bg-red-50 text-[#8f0909] font-extrabold border border-red-200">
+                                        <?= htmlspecialchars($r['kode_ruangan']) ?>
+                                    </span>
+                                </td>
+                                <td class="px-4 py-3 font-bold text-slate-800"><?= htmlspecialchars($r['nama_ruangan']) ?></td>
+                                <td class="px-4 py-3 text-slate-600"><?= htmlspecialchars($r['nama_gedung']) ?> (Lt. <?= $r['lantai'] ?>)</td>
+                                <td class="px-4 py-3 text-slate-600"><?= htmlspecialchars($r['nama_unit']) ?></td>
+                                <td class="px-4 py-3 font-medium text-slate-700"><?= $r['kapasitas'] ?> Orang</td>
+                                <td class="px-4 py-3">
+                                    <form method="POST" class="flex items-center gap-2">
+                                        <input type="hidden" name="aksi" value="ubah_status_ruangan">
+                                        <input type="hidden" name="id_ruangan" value="<?= $r['id_ruangan'] ?>">
+                                        <select name="status_ruangan" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC0808]">
+                                            <?php foreach (['Tersedia', 'Renovasi', 'Nonaktif'] as $st): ?>
+                                                            <option value="<?= $st ?>" <?= $r['status_ruangan'] === $st ? 'selected' : '' ?>><?= $st ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <button type="submit" class="px-3 py-1.5 bg-[#8f0909] hover:bg-[#DC0808] text-white rounded-lg font-bold transition cursor-pointer">
+                                            Simpan
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
@@ -719,21 +719,21 @@ include 'includes/header.php';
             </thead>
             <tbody class="divide-y divide-slate-100">
                 <?php foreach ($unit_barang_data as $ub): ?>
-                    <tr class="hover:bg-red-50/30 transition">
-                        <td class="px-4 py-3 font-extrabold text-[#8f0909]"><?= htmlspecialchars($ub['kode_inventaris']) ?></td>
-                        <td class="px-4 py-3">
-                            <p class="font-bold text-slate-800"><?= htmlspecialchars($ub['nama_barang']) ?></p>
-                            <p class="text-slate-400"><?= htmlspecialchars($ub['merk_tipe'] ?? '-') ?> &bull; SN: <?= htmlspecialchars($ub['nomor_seri'] ?? '-') ?></p>
-                        </td>
-                        <td class="px-4 py-3 text-slate-600"><?= htmlspecialchars($ub['nama_unit']) ?> (<?= htmlspecialchars($ub['kode_ruangan'] ?? 'Gudang') ?>)</td>
-                        <td class="px-4 py-3 text-slate-600"><?= $ub['tahun_pengadaan'] ?></td>
-                        <td class="px-4 py-3 font-semibold text-slate-700"><?= htmlspecialchars($ub['kondisi_fisik']) ?></td>
-                        <td class="px-4 py-3">
-                            <span class="px-2.5 py-1 rounded-full font-bold border <?= badgeUnit($ub['status_ketersediaan']) ?>">
-                                <?= htmlspecialchars($ub['status_ketersediaan']) ?>
-                            </span>
-                        </td>
-                    </tr>
+                            <tr class="hover:bg-red-50/30 transition">
+                                <td class="px-4 py-3 font-extrabold text-[#8f0909]"><?= htmlspecialchars($ub['kode_inventaris']) ?></td>
+                                <td class="px-4 py-3">
+                                    <p class="font-bold text-slate-800"><?= htmlspecialchars($ub['nama_barang']) ?></p>
+                                    <p class="text-slate-400"><?= htmlspecialchars($ub['merk_tipe'] ?? '-') ?> &bull; SN: <?= htmlspecialchars($ub['nomor_seri'] ?? '-') ?></p>
+                                </td>
+                                <td class="px-4 py-3 text-slate-600"><?= htmlspecialchars($ub['nama_unit']) ?> (<?= htmlspecialchars($ub['kode_ruangan'] ?? 'Gudang') ?>)</td>
+                                <td class="px-4 py-3 text-slate-600"><?= $ub['tahun_pengadaan'] ?></td>
+                                <td class="px-4 py-3 font-semibold text-slate-700"><?= htmlspecialchars($ub['kondisi_fisik']) ?></td>
+                                <td class="px-4 py-3">
+                                    <span class="px-2.5 py-1 rounded-full font-bold border <?= badgeUnit($ub['status_ketersediaan']) ?>">
+                                        <?= htmlspecialchars($ub['status_ketersediaan']) ?>
+                                    </span>
+                                </td>
+                            </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
