@@ -3,7 +3,7 @@
 -- https://www.phpmyadmin.net/
 --
 -- Host: localhost:3306
--- Generation Time: Dec 19, 2026 at 06:45 AM
+-- Generation Time: Dec 19, 2026 at 07:10 AM
 -- Server version: 8.0.30
 -- PHP Version: 8.1.10
 
@@ -21,7 +21,36 @@ SET time_zone = "+00:00";
 -- Database: `db_spark`
 --
 
+DELIMITER $$
+--
+-- Procedures
+--
+CREATE PROCEDURE `sp_cek_kelayakan_peminjam` (IN `p_id_pengguna` INT)   BEGIN
+    DECLARE v_status_akun VARCHAR(20);
+    DECLARE v_jumlah_sanksi INT DEFAULT 0;
 
+    SELECT status_akun INTO v_status_akun
+    FROM pengguna
+    WHERE id_pengguna = p_id_pengguna;
+
+    SELECT COUNT(*) INTO v_jumlah_sanksi
+    FROM sanksi_pengguna
+    WHERE id_pengguna = p_id_pengguna
+      AND status_sanksi = 'Aktif'
+      AND (tanggal_berakhir IS NULL OR tanggal_berakhir >= CURDATE());
+
+    IF v_status_akun IS NULL THEN
+        SELECT 0 AS layak, 'Akun pengguna tidak ditemukan.' AS pesan;
+    ELSEIF v_status_akun <> 'Aktif' THEN
+        SELECT 0 AS layak, CONCAT('Akun berstatus ', v_status_akun, ', tidak dapat mengajukan peminjaman.') AS pesan;
+    ELSEIF v_jumlah_sanksi > 0 THEN
+        SELECT 0 AS layak, 'Pengguna sedang dalam masa sanksi/skorsing aktif.' AS pesan;
+    ELSE
+        SELECT 1 AS layak, 'Pengguna memenuhi syarat untuk mengajukan peminjaman.' AS pesan;
+    END IF;
+END$$
+
+DELIMITER ;
 
 -- --------------------------------------------------------
 
@@ -2369,7 +2398,7 @@ ALTER TABLE `vendor_teknisi`
 --
 DROP TABLE IF EXISTS `v_katalog_aset_tersedia`;
 
-
+CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v_katalog_aset_tersedia`  AS SELECT `ub`.`id_unit_barang` AS `id_unit_barang`, `ub`.`kode_inventaris` AS `kode_inventaris`, `ub`.`nomor_seri` AS `nomor_seri`, `ub`.`tahun_pengadaan` AS `tahun_pengadaan`, `ub`.`kondisi_fisik` AS `kondisi_fisik`, `ub`.`status_ketersediaan` AS `status_ketersediaan`, `b`.`id_barang` AS `id_barang`, `b`.`kode_katalog` AS `kode_katalog`, `b`.`nama_barang` AS `nama_barang`, `b`.`merk_tipe` AS `merk_tipe`, `b`.`maks_hari_pinjam` AS `maks_hari_pinjam`, `b`.`boleh_dipinjam_mahasiswa` AS `boleh_dipinjam_mahasiswa`, `kb`.`nama_kategori` AS `nama_kategori`, `u`.`nama_unit` AS `unit_pemilik`, `r`.`kode_ruangan` AS `kode_ruangan`, `r`.`nama_ruangan` AS `nama_ruangan`, `g`.`nama_gedung` AS `nama_gedung` FROM (((((`unit_barang` `ub` join `barang` `b` on((`ub`.`id_barang` = `b`.`id_barang`))) join `kategori_barang` `kb` on((`b`.`id_kategori_barang` = `kb`.`id_kategori_barang`))) join `unit_bagian` `u` on((`ub`.`id_unit` = `u`.`id_unit`))) left join `ruangan` `r` on((`ub`.`id_ruangan` = `r`.`id_ruangan`))) left join `gedung_lokasi` `g` on((`r`.`id_gedung` = `g`.`id_gedung`))) WHERE ((`ub`.`kondisi_fisik` = 'Baik') AND (`ub`.`status_ketersediaan` = 'Tersedia')) ;
 
 -- --------------------------------------------------------
 
@@ -2378,7 +2407,7 @@ DROP TABLE IF EXISTS `v_katalog_aset_tersedia`;
 --
 DROP TABLE IF EXISTS `v_rekap_peminjaman_lengkap`;
 
-
+CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v_rekap_peminjaman_lengkap`  AS SELECT `p`.`id_peminjaman` AS `id_peminjaman`, `p`.`kode_booking` AS `kode_booking`, `pg`.`nim_nip` AS `nim_nip`, `pg`.`nama_lengkap` AS `nama_peminjam`, `jk`.`nama_kegiatan` AS `nama_kegiatan`, `p`.`judul_kegiatan` AS `judul_kegiatan`, `p`.`waktu_mulai` AS `waktu_mulai`, `p`.`waktu_selesai` AS `waktu_selesai`, `p`.`status_peminjaman` AS `status_peminjaman`, group_concat(distinct `r`.`nama_ruangan` separator ', ') AS `daftar_ruangan`, group_concat(distinct concat(`b`.`nama_barang`,' (',`ub`.`kode_inventaris`,')') separator ', ') AS `daftar_barang` FROM (((((((`peminjaman` `p` join `pengguna` `pg` on((`p`.`id_peminjam` = `pg`.`id_pengguna`))) join `jenis_kegiatan` `jk` on((`p`.`id_jenis_kegiatan` = `jk`.`id_jenis_kegiatan`))) left join `detail_pinjam_ruangan` `dpr` on((`p`.`id_peminjaman` = `dpr`.`id_peminjaman`))) left join `ruangan` `r` on((`dpr`.`id_ruangan` = `r`.`id_ruangan`))) left join `detail_pinjam_barang` `dpb` on((`p`.`id_peminjaman` = `dpb`.`id_peminjaman`))) left join `unit_barang` `ub` on((`dpb`.`id_unit_barang` = `ub`.`id_unit_barang`))) left join `barang` `b` on((`ub`.`id_barang` = `b`.`id_barang`))) GROUP BY `p`.`id_peminjaman` ;
 
 --
 -- Constraints for dumped tables
